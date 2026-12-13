@@ -1,0 +1,553 @@
+package model
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+const (
+	DefaultBonusQuotaExpireDays         = 3
+	BonusQuotaCleanupGraceSeconds int64 = 24 * 60 * 60
+)
+
+var (
+	ValidBonusQuotaExpireDays      = []int{1, 3, 7, 30, 90}
+	ErrInvalidBonusQuotaExpireDays = errors.New("invalid bonus quota expiration days")
+	ErrInsufficientBonusQuota      = errors.New("insufficient bonus quota")
+)
+
+type UserBonusQuota struct {
+	Id             int   `json:"id" gorm:"primaryKey"`
+	UserId         int   `json:"user_id" gorm:"not null;index:idx_user_bonus_user_exp,priority:1"`
+	TotalQuota     int   `json:"total_quota" gorm:"type:bigint;not null;default:0"`
+	RemainingQuota int   `json:"remaining_quota" gorm:"type:bigint;not null;default:0"`
+	GrantedAt      int64 `json:"granted_at" gorm:"type:bigint;not null;index"`
+	ExpiresAt      int64 `json:"expires_at" gorm:"type:bigint;not null;index:idx_user_bonus_user_exp,priority:2;index"`
+	DepletedAt     int64 `json:"-" gorm:"type:bigint;not null;default:0;index"`
+	OperatorId     int   `json:"-" gorm:"type:int;not null;default:0"`
+}
+
+func (UserBonusQuota) TableName() string {
+	return "user_bonus_quotas"
+}
+
+type BonusQuotaDeduction struct {
+	GrantId int `json:"grant_id"`
+	Amount  int `json:"amount"`
+}
+
+type UserBonusQuotaAdjustment struct {
+	UserID     int
+	Username   string
+	Before     int
+	After      int
+	ExpireDays int
+	ExpiresAt  int64
+}
+
+func IsValidBonusQuotaExpireDays(days int) bool {
+	return slices.Contains(ValidBonusQuotaExpireDays, days)
+}
+
+func isMissingBonusQuotaTableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "user_bonus_quotas") &&
+		(strings.Contains(msg, "no such table") ||
+			strings.Contains(msg, "doesn't exist") ||
+			strings.Contains(msg, "does not exist"))
+}
+
+func clampBonusTotal(total int64) int {
+	if total <= 0 {
+		return 0
+	}
+	if total > int64(common.MaxWalletQuota) {
+		return common.MaxWalletQuota
+	}
+	return int(total)
+}
+
+// GetActiveUserBonusQuotas returns non-expired bonus grants with remaining quota > 0,
+// ordered by earliest expiration first (matching consumption order).
+func GetActiveUserBonusQuotas(userID int) ([]UserBonusQuota, error) {
+	if userID <= 0 {
+		return []UserBonusQuota{}, nil
+	}
+	var grants []UserBonusQuota
+	err := DB.Where("user_id = ? AND expires_at > ? AND remaining_quota > 0", userID, common.GetTimestamp()).
+		Order("expires_at ASC, id ASC").
+		Find(&grants).Error
+	if err != nil {
+		if isMissingBonusQuotaTableError(err) {
+			return []UserBonusQuota{}, nil
+		}
+		return nil, err
+	}
+	if grants == nil {
+		return []UserBonusQuota{}, nil
+	}
+	return grants, nil
+}
+
+// GetUserActiveBonusQuotaTotal returns the sum of remaining quota across all active bonus grants.
+func GetUserActiveBonusQuotaTotal(userID int) (int, error) {
+	if userID <= 0 {
+		return 0, nil
+	}
+	var total int64
+	err := DB.Model(&UserBonusQuota{}).
+		Where("user_id = ? AND expires_at > ? AND remaining_quota > 0", userID, common.GetTimestamp()).
+		Select("COALESCE(SUM(remaining_quota), 0)").
+		Scan(&total).Error
+	if err != nil {
+		if isMissingBonusQuotaTableError(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return clampBonusTotal(total), nil
+}
+
+// GetUsersActiveBonusQuotaTotals batch-fetches active bonus totals for multiple users.
+func GetUsersActiveBonusQuotaTotals(userIDs []int) (map[int]int, error) {
+	result := make(map[int]int, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+	type row struct {
+		UserId int
+		Total  int64
+	}
+	var rows []row
+	err := DB.Model(&UserBonusQuota{}).
+		Where("user_id IN ? AND expires_at > ? AND remaining_quota > 0", userIDs, common.GetTimestamp()).
+		Select("user_id, COALESCE(SUM(remaining_quota), 0) AS total").
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		if isMissingBonusQuotaTableError(err) {
+			return result, nil
+		}
+		return nil, err
+	}
+	for _, r := range rows {
+		result[r.UserId] = clampBonusTotal(r.Total)
+	}
+	return result, nil
+}
+
+// FillUsersBonusQuota populates BonusQuota on each user slice entry in one batch query.
+func FillUsersBonusQuota(users []*User) {
+	if len(users) == 0 {
+		return
+	}
+	ids := make([]int, 0, len(users))
+	for _, u := range users {
+		if u != nil && u.Id > 0 {
+			ids = append(ids, u.Id)
+		}
+	}
+	totals, err := GetUsersActiveBonusQuotaTotals(ids)
+	if err != nil {
+		common.SysError(common.LogText("failed to load active bonus quotas for users: %s", err.Error()))
+		return
+	}
+	for _, u := range users {
+		if u != nil {
+			u.BonusQuota = totals[u.Id]
+		}
+	}
+}
+
+// GetUserSpendableWalletQuota returns real wallet quota plus active bonus quota.
+func GetUserSpendableWalletQuota(userID int, fromDB bool) (int, error) {
+	realQuota, err := GetUserQuota(userID, fromDB)
+	if err != nil {
+		return 0, err
+	}
+	bonusQuota, err := GetUserActiveBonusQuotaTotal(userID)
+	if err != nil {
+		return 0, err
+	}
+	sum := int64(realQuota) + int64(bonusQuota)
+	if sum > int64(common.MaxWalletQuota) {
+		return common.MaxWalletQuota, nil
+	}
+	return int(sum), nil
+}
+
+// MergeBonusQuotaDeductions coalesces deductions for identical grant IDs while preserving
+// earliest-expiring consumption order.
+func MergeBonusQuotaDeductions(existing []BonusQuotaDeduction, added []BonusQuotaDeduction) []BonusQuotaDeduction {
+	if len(added) == 0 {
+		return existing
+	}
+	result := make([]BonusQuotaDeduction, len(existing))
+	copy(result, existing)
+	indexByGrant := make(map[int]int, len(result))
+	for i, d := range result {
+		indexByGrant[d.GrantId] = i
+	}
+	for _, d := range added {
+		if d.Amount <= 0 {
+			continue
+		}
+		if idx, ok := indexByGrant[d.GrantId]; ok {
+			result[idx].Amount += d.Amount
+		} else {
+			indexByGrant[d.GrantId] = len(result)
+			result = append(result, d)
+		}
+	}
+	return result
+}
+
+// ReserveUserBonusQuota atomically consumes up to maxAmount from the user's active
+// bonus grants in earliest-expiration-first order.
+func ReserveUserBonusQuota(userID int, maxAmount int) (int, []BonusQuotaDeduction, error) {
+	if userID <= 0 || maxAmount <= 0 {
+		return 0, nil, nil
+	}
+
+	var consumed int
+	var deductions []BonusQuotaDeduction
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		now := common.GetTimestamp()
+		var grants []UserBonusQuota
+		if err := lockForUpdate(tx).
+			Where("user_id = ? AND expires_at > ? AND remaining_quota > 0", userID, now).
+			Order("expires_at ASC, id ASC").
+			Find(&grants).Error; err != nil {
+			return err
+		}
+		need := maxAmount
+		for _, grant := range grants {
+			if need <= 0 {
+				break
+			}
+			take := min(need, grant.RemainingQuota)
+			if take <= 0 {
+				continue
+			}
+			newRemaining := grant.RemainingQuota - take
+			updates := map[string]any{"remaining_quota": newRemaining}
+			if newRemaining == 0 {
+				updates["depleted_at"] = now
+			}
+			if err := tx.Model(&UserBonusQuota{}).Where("id = ?", grant.Id).Updates(updates).Error; err != nil {
+				return err
+			}
+			deductions = append(deductions, BonusQuotaDeduction{
+				GrantId: grant.Id,
+				Amount:  take,
+			})
+			consumed += take
+			need -= take
+		}
+		return nil
+	})
+	if err != nil {
+		if isMissingBonusQuotaTableError(err) {
+			return 0, nil, nil
+		}
+		return 0, nil, err
+	}
+	return consumed, deductions, nil
+}
+
+// RefundUserBonusDeductions refunds up to amount across the recorded bonus deductions
+// in reverse order (latest-expiring grant first). When allowExpired is false, grants
+// that have already expired are not revived.
+func RefundUserBonusDeductions(userID int, deductions []BonusQuotaDeduction, amount int, allowExpired bool) (int, []BonusQuotaDeduction, error) {
+	if userID <= 0 || amount <= 0 || len(deductions) == 0 {
+		return 0, deductions, nil
+	}
+
+	updated := make([]BonusQuotaDeduction, len(deductions))
+	copy(updated, deductions)
+	var refunded int
+
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		now := common.GetTimestamp()
+		toRefund := amount
+		for i := len(updated) - 1; i >= 0 && toRefund > 0; i-- {
+			if updated[i].Amount <= 0 {
+				continue
+			}
+			want := min(toRefund, updated[i].Amount)
+			var grant UserBonusQuota
+			err := lockForUpdate(tx).Where("id = ? AND user_id = ?", updated[i].GrantId, userID).First(&grant).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				updated[i].Amount -= want
+				toRefund -= want
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !allowExpired && grant.ExpiresAt <= now {
+				// Expired grant is not revived on settle/refund.
+				updated[i].Amount -= want
+				toRefund -= want
+				continue
+			}
+			maxRestore := max(grant.TotalQuota-grant.RemainingQuota, 0)
+			add := min(want, maxRestore)
+			if add > 0 {
+				if err := tx.Model(&UserBonusQuota{}).Where("id = ?", grant.Id).Updates(map[string]any{
+					"remaining_quota": grant.RemainingQuota + add,
+					"depleted_at":     int64(0),
+				}).Error; err != nil {
+					return err
+				}
+				refunded += add
+			}
+			updated[i].Amount -= want
+			toRefund -= want
+		}
+		return nil
+	})
+	if err != nil {
+		if isMissingBonusQuotaTableError(err) {
+			return 0, nil, nil
+		}
+		return 0, deductions, err
+	}
+
+	remaining := make([]BonusQuotaDeduction, 0, len(updated))
+	for _, d := range updated {
+		if d.Amount > 0 {
+			remaining = append(remaining, d)
+		}
+	}
+	return refunded, remaining, nil
+}
+
+// TryReserveWalletPool atomically reserves amount from the user's wallet pool:
+// earliest-expiring bonus grants first, then real balance for any remainder.
+// If real balance cannot cover the remainder, any reserved bonus grants are rolled back.
+func TryReserveWalletPool(userID int, amount int) (bool, int, int, []BonusQuotaDeduction, error) {
+	if amount < 0 {
+		return false, 0, 0, nil, errors.New("quota cannot be negative")
+	}
+	if amount == 0 {
+		return true, 0, 0, nil, nil
+	}
+
+	bonusConsumed, deductions, err := ReserveUserBonusQuota(userID, amount)
+	if err != nil {
+		return false, 0, 0, nil, err
+	}
+	needReal := amount - bonusConsumed
+	if needReal == 0 {
+		return true, bonusConsumed, 0, deductions, nil
+	}
+
+	reserved, err := TryReserveUserQuota(userID, needReal)
+	if err != nil || !reserved {
+		if bonusConsumed > 0 {
+			if _, _, rollbackErr := RefundUserBonusDeductions(userID, deductions, bonusConsumed, true); rollbackErr != nil {
+				common.SysError(common.LogText("failed to roll back reserved bonus quota for user %d: %s", userID, rollbackErr.Error()))
+			}
+		}
+		return false, 0, 0, nil, err
+	}
+	return true, bonusConsumed, needReal, deductions, nil
+}
+
+// ConsumeWalletPoolUnconditional consumes amount from active bonus grants first
+// (never pushing bonus grants below zero), then deducts any remaining amount from
+// real balance (allowing negative real balance on post-settlement overages).
+func ConsumeWalletPoolUnconditional(userID int, amount int) (int, int, []BonusQuotaDeduction, error) {
+	if amount < 0 {
+		return 0, 0, nil, errors.New("quota cannot be negative")
+	}
+	if amount == 0 {
+		return 0, 0, nil, nil
+	}
+
+	bonusConsumed, deductions, err := ReserveUserBonusQuota(userID, amount)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	needReal := amount - bonusConsumed
+	if needReal > 0 {
+		if err := DecreaseUserQuota(userID, needReal, false); err != nil {
+			if bonusConsumed > 0 {
+				if _, _, rollbackErr := RefundUserBonusDeductions(userID, deductions, bonusConsumed, true); rollbackErr != nil {
+					common.SysError(common.LogText("failed to roll back bonus quota after real balance error for user %d: %s", userID, rollbackErr.Error()))
+				}
+			}
+			return 0, 0, nil, err
+		}
+	}
+	return bonusConsumed, needReal, deductions, nil
+}
+
+// AdjustUserBonusQuota applies an administrator adjustment (add/subtract/override)
+// to a user's bonus quota grants.
+func AdjustUserBonusQuota(userID, operatorID, operatorRole int, mode string, value int, expireDays int) (*UserBonusQuotaAdjustment, error) {
+	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
+		return nil, ErrInvalidUserQuotaAdjustment
+	}
+	if mode != "override" && value <= 0 {
+		return nil, ErrInvalidUserQuotaAdjustment
+	}
+	if mode == "override" && value < 0 {
+		return nil, ErrInvalidUserQuotaAdjustment
+	}
+	if value > common.MaxWalletQuota {
+		return nil, ErrWalletQuotaLimitExceeded
+	}
+	needsExpiry := mode == "add" || (mode == "override" && value > 0)
+	if needsExpiry {
+		if expireDays == 0 {
+			expireDays = DefaultBonusQuotaExpireDays
+		}
+		if !IsValidBonusQuotaExpireDays(expireDays) {
+			return nil, ErrInvalidBonusQuotaExpireDays
+		}
+	}
+
+	var adjustment UserBonusQuotaAdjustment
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
+			return err
+		}
+		if operatorRole != common.RoleRootUser && operatorRole <= user.Role {
+			return ErrUserQuotaPermission
+		}
+
+		now := common.GetTimestamp()
+		var activeGrants []UserBonusQuota
+		if err := lockForUpdate(tx).
+			Where("user_id = ? AND expires_at > ? AND remaining_quota > 0", userID, now).
+			Order("expires_at ASC, id ASC").
+			Find(&activeGrants).Error; err != nil {
+			return err
+		}
+
+		beforeDec := decimal.Zero
+		for _, g := range activeGrants {
+			beforeDec = beforeDec.Add(decimal.NewFromInt(int64(g.RemainingQuota)))
+		}
+		beforeTotal, err := common.WalletQuotaFromDecimalStrict(beforeDec)
+		if err != nil {
+			return ErrWalletQuotaLimitExceeded
+		}
+
+		var afterTotal int
+		var expiresAt int64
+
+		switch mode {
+		case "add":
+			afterDec := beforeDec.Add(decimal.NewFromInt(int64(value)))
+			afterTotal, err = common.WalletQuotaFromDecimalStrict(afterDec)
+			if err != nil {
+				return ErrWalletQuotaLimitExceeded
+			}
+			expiresAt = now + int64(expireDays)*24*60*60
+			grant := &UserBonusQuota{
+				UserId:         userID,
+				TotalQuota:     value,
+				RemainingQuota: value,
+				GrantedAt:      now,
+				ExpiresAt:      expiresAt,
+				OperatorId:     operatorID,
+			}
+			if err := tx.Create(grant).Error; err != nil {
+				return err
+			}
+		case "subtract":
+			if value > beforeTotal {
+				return ErrInsufficientBonusQuota
+			}
+			need := value
+			for _, g := range activeGrants {
+				if need <= 0 {
+					break
+				}
+				take := min(need, g.RemainingQuota)
+				newRemaining := g.RemainingQuota - take
+				updates := map[string]any{"remaining_quota": newRemaining}
+				if newRemaining == 0 {
+					updates["depleted_at"] = now
+				}
+				if err := tx.Model(&UserBonusQuota{}).Where("id = ?", g.Id).Updates(updates).Error; err != nil {
+					return err
+				}
+				need -= take
+			}
+			afterTotal = beforeTotal - value
+		case "override":
+			if len(activeGrants) > 0 {
+				ids := make([]int, 0, len(activeGrants))
+				for _, g := range activeGrants {
+					ids = append(ids, g.Id)
+				}
+				if err := tx.Model(&UserBonusQuota{}).Where("id IN ?", ids).Updates(map[string]any{
+					"remaining_quota": 0,
+					"depleted_at":     now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			if value > 0 {
+				expiresAt = now + int64(expireDays)*24*60*60
+				grant := &UserBonusQuota{
+					UserId:         userID,
+					TotalQuota:     value,
+					RemainingQuota: value,
+					GrantedAt:      now,
+					ExpiresAt:      expiresAt,
+					OperatorId:     operatorID,
+				}
+				if err := tx.Create(grant).Error; err != nil {
+					return err
+				}
+			}
+			afterTotal = value
+		}
+
+		adjustment = UserBonusQuotaAdjustment{
+			UserID:     user.Id,
+			Username:   user.Username,
+			Before:     beforeTotal,
+			After:      afterTotal,
+			ExpireDays: expireDays,
+			ExpiresAt:  expiresAt,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if adjustment.After > adjustment.Before {
+		rearmWalletQuotaReminderIfRecovered(userID)
+	}
+	return &adjustment, nil
+}
+
+// DeleteStaleUserBonusQuotas physically removes bonus quota records that have been
+// expired or depleted beyond the cleanup grace period.
+func DeleteStaleUserBonusQuotas(now int64) (int64, error) {
+	cutoff := now - BonusQuotaCleanupGraceSeconds
+	res := DB.Where(
+		"expires_at <= ? OR (remaining_quota <= 0 AND depleted_at > 0 AND depleted_at <= ?)",
+		cutoff, cutoff,
+	).Delete(&UserBonusQuota{})
+	if res.Error != nil && isMissingBonusQuotaTableError(res.Error) {
+		return 0, nil
+	}
+	return res.RowsAffected, res.Error
+}

@@ -24,7 +24,7 @@ type FundingSource interface {
 }
 
 // ---------------------------------------------------------------------------
-// WalletFunding — 钱包资金来源实现
+// WalletFunding — 钱包资金来源实现（赠金优先于真实余额，到期早优先）
 // ---------------------------------------------------------------------------
 
 // ErrInsufficientWalletQuota 钱包原子预扣失败（余额不足），未发生任何扣减。
@@ -33,8 +33,10 @@ type FundingSource interface {
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
-	userId   int
-	consumed int // 实际预扣的用户额度
+	userId          int
+	consumed        int // 实际预扣的钱包总额（赠金 + 真实余额）
+	realConsumed    int // 从真实余额扣除的部分
+	bonusDeductions []model.BonusQuotaDeduction
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -43,7 +45,7 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	reserved, err := model.TryReserveUserQuota(w.userId, amount)
+	reserved, _, realConsumed, deductions, err := model.TryReserveWalletPool(w.userId, amount)
 	if err != nil {
 		return err
 	}
@@ -52,6 +54,69 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	}
 	// 发送前补扣会再次预扣，累加后退款才能退回全部预扣。
 	w.consumed += amount
+	w.realConsumed += realConsumed
+	w.bonusDeductions = model.MergeBonusQuotaDeductions(w.bonusDeductions, deductions)
+	return nil
+}
+
+// ConsumeUnconditional 无条件扣减钱包资金池（先扣到期早的有效赠金，剩余从真实余额扣除，
+// 允许真实余额在结算补扣场景下扣至负数，但赠金剩余额度始终非负）。
+func (w *WalletFunding) ConsumeUnconditional(amount int) error {
+	if amount <= 0 {
+		return nil
+	}
+	_, realConsumed, deductions, err := model.ConsumeWalletPoolUnconditional(w.userId, amount)
+	if err != nil {
+		return err
+	}
+	w.consumed += amount
+	w.realConsumed += realConsumed
+	w.bonusDeductions = model.MergeBonusQuotaDeductions(w.bonusDeductions, deductions)
+	return nil
+}
+
+func (w *WalletFunding) refundAmount(amount int, allowExpired bool) error {
+	if amount <= 0 {
+		return nil
+	}
+	remainingToRefund := amount
+
+	// 1) 先退回本次消耗的真实余额
+	refundReal := min(remainingToRefund, w.realConsumed)
+	if refundReal > 0 {
+		if err := model.IncreaseUserQuota(w.userId, refundReal, false); err != nil {
+			return err
+		}
+		w.realConsumed -= refundReal
+		remainingToRefund -= refundReal
+	}
+
+	// 2) 再按原扣减逆序（到期晚 -> 早）退回尚未过期的原赠金批次
+	if remainingToRefund > 0 && len(w.bonusDeductions) > 0 {
+		_, nextDeductions, err := model.RefundUserBonusDeductions(w.userId, w.bonusDeductions, remainingToRefund, allowExpired)
+		if err != nil {
+			return err
+		}
+		w.bonusDeductions = nextDeductions
+		return nil
+	}
+
+	// 无预扣记录时的兼容退额路径
+	if remainingToRefund > 0 && w.consumed == 0 {
+		return model.IncreaseUserQuota(w.userId, remainingToRefund, false)
+	}
+	return nil
+}
+
+// RollbackReserve 在令牌预扣失败时立即回滚刚刚预扣的资金池额度。
+func (w *WalletFunding) RollbackReserve(amount int) error {
+	if amount <= 0 {
+		return nil
+	}
+	if err := w.refundAmount(amount, true); err != nil {
+		return err
+	}
+	w.consumed = max(w.consumed-amount, 0)
 	return nil
 }
 
@@ -60,9 +125,13 @@ func (w *WalletFunding) Settle(delta int) error {
 		return nil
 	}
 	if delta > 0 {
-		return model.DecreaseUserQuota(w.userId, delta, false)
+		return w.ConsumeUnconditional(delta)
 	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	if err := w.refundAmount(-delta, false); err != nil {
+		return err
+	}
+	w.consumed = max(w.consumed+delta, 0)
+	return nil
 }
 
 func (w *WalletFunding) Refund() error {
@@ -71,7 +140,25 @@ func (w *WalletFunding) Refund() error {
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
-	return model.IncreaseUserQuota(w.userId, w.consumed, false)
+	toRefund := w.consumed
+	if err := w.refundAmount(toRefund, false); err != nil {
+		return err
+	}
+	w.consumed = 0
+	return nil
+}
+
+// SnapshotDeductions 返回当前会话已扣减的真实余额与赠金批次快照。
+func (w *WalletFunding) SnapshotDeductions() (int, []model.BonusQuotaDeduction) {
+	if w == nil {
+		return 0, nil
+	}
+	if len(w.bonusDeductions) == 0 {
+		return w.realConsumed, nil
+	}
+	copied := make([]model.BonusQuotaDeduction, len(w.bonusDeductions))
+	copy(copied, w.bonusDeductions)
+	return w.realConsumed, copied
 }
 
 // ---------------------------------------------------------------------------
