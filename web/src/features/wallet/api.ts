@@ -24,6 +24,7 @@ import type {
   AmountRequest,
   AffiliateTransferRequest,
   ApiResponse,
+  BonusQuotaRecord,
   TopupInfoResponse,
   RedemptionResponse,
   AmountResponse,
@@ -50,6 +51,16 @@ import type {
  */
 export function isApiSuccess(response: ApiResponse): boolean {
   return response.success === true || response.message === 'success'
+}
+
+/**
+ * Get active bonus quota records for current user
+ */
+export async function getUserBonusQuotas(): Promise<
+  ApiResponse<BonusQuotaRecord[]>
+> {
+  const res = await api.get('/api/user/self/bonus_quotas')
+  return res.data
 }
 
 /**

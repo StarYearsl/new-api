@@ -43,6 +43,7 @@ export const userSchema = z.object({
   telegram_id: z.string().optional(),
   email: z.string().optional(),
   quota: z.number(),
+  bonus_quota: z.number().optional(),
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),
@@ -137,12 +138,16 @@ export type ManageUserAction =
   | 'add_quota'
 
 export type QuotaAdjustMode = 'add' | 'subtract' | 'override'
+export type QuotaAdjustTarget = 'quota' | 'bonus'
+export type BonusExpireDays = 1 | 3 | 7 | 30 | 90
 
 export interface ManageUserQuotaPayload {
   id: number
   action: 'add_quota'
   mode: QuotaAdjustMode
   value: number
+  target?: QuotaAdjustTarget
+  expire_days?: BonusExpireDays
 }
 
 // ============================================================================

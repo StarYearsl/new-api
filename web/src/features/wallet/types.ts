@@ -230,6 +230,8 @@ export interface UserWalletData {
   username: string
   /** Current quota balance */
   quota: number
+  /** Current active bonus quota balance */
+  bonus_quota?: number
   /** Total used quota */
   used_quota: number
   /** Total request count */
@@ -242,6 +244,24 @@ export interface UserWalletData {
   aff_count: number
   /** User group */
   group: string
+}
+
+/**
+ * Active bonus quota grant record
+ */
+export interface BonusQuotaRecord {
+  /** Record ID */
+  id: number
+  /** User ID */
+  user_id: number
+  /** Original granted quota */
+  total_quota: number
+  /** Remaining spendable quota */
+  remaining_quota: number
+  /** Grant unix timestamp in seconds */
+  granted_at: number
+  /** Expiration unix timestamp in seconds */
+  expires_at: number
 }
 
 /**

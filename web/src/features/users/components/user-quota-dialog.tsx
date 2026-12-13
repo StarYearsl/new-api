@@ -30,19 +30,28 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import { adjustUserQuota } from '../api'
-import type { QuotaAdjustMode } from '../types'
+import type {
+  BonusExpireDays,
+  QuotaAdjustMode,
+  QuotaAdjustTarget,
+} from '../types'
+
+const BONUS_EXPIRE_DAY_OPTIONS: readonly BonusExpireDays[] = [1, 3, 7, 30, 90]
 
 interface UserQuotaDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   userId: number
   currentQuota: number
+  currentBonusQuota?: number
   onSuccess: () => void
 }
 
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
+  const [target, setTarget] = useState<QuotaAdjustTarget>('quota')
+  const [expireDays, setExpireDays] = useState<BonusExpireDays>(3)
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -50,20 +59,34 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
+  const currentBonus = props.currentBonusQuota ?? 0
   const amountValue = Number.parseFloat(amount) || 0
   const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
+  const isBonusTarget = target === 'bonus'
+  const showValiditySelector =
+    isBonusTarget && (mode === 'add' || mode === 'override')
+
+  const resetDialogState = () => {
+    setAmount('')
+    setMode('add')
+    setTarget('quota')
+    setExpireDays(3)
+  }
 
   const getPreviewText = () => {
-    const current = props.currentQuota
+    const current = isBonusTarget ? currentBonus : props.currentQuota
+    const targetLabel = isBonusTarget ? t('Bonus Quota') : t('Real Quota')
     const val = quotaValue
     switch (mode) {
       case 'add':
-        return `${t('Current quota')}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
+        return `${targetLabel}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
       case 'subtract':
-        return `${t('Current quota')}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
+        return `${targetLabel}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
       case 'override': {
-        const overrideQuota = parseQuotaFromDollars(amountValue)
-        return `${t('Current quota')}: ${formatQuota(current)} → ${formatQuota(overrideQuota)}`
+        const overrideQuota = parseQuotaFromDollars(
+          isBonusTarget ? Math.max(amountValue, 0) : amountValue
+        )
+        return `${targetLabel}: ${formatQuota(current)} → ${formatQuota(overrideQuota)}`
       }
       default:
         return ''
@@ -77,17 +100,22 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     setLoading(true)
     try {
       const value =
-        mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
+        mode === 'override'
+          ? parseQuotaFromDollars(
+              isBonusTarget ? Math.max(amountValue, 0) : amountValue
+            )
+          : Math.abs(quotaValue)
       const result = await adjustUserQuota({
         id: props.userId,
         action: 'add_quota',
         mode,
-        value: mode === 'override' ? value : Math.abs(value),
+        target,
+        value,
+        expire_days: showValiditySelector && value > 0 ? expireDays : undefined,
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
-        setAmount('')
-        setMode('add')
+        resetDialogState()
         props.onOpenChange(false)
         props.onSuccess()
       } else {
@@ -101,8 +129,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   }
 
   const handleCancel = () => {
-    setAmount('')
-    setMode('add')
+    resetDialogState()
     props.onOpenChange(false)
   }
 
@@ -113,28 +140,52 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(open) => {
+        if (!open) {
+          resetDialogState()
+        }
+        props.onOpenChange(open)
+      }}
       title={t('Adjust Quota')}
       description={t('Select an operation mode and enter the amount')}
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button variant='outline' onClick={handleCancel}>
+          <Button type='button' variant='outline' onClick={handleCancel}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={loading}>
+          <Button type='button' onClick={handleConfirm} disabled={loading}>
             {loading ? t('Processing...') : t('Confirm')}
           </Button>
         </>
       }
     >
       <div className='space-y-4'>
+        <div className='bg-muted/40 grid grid-cols-2 gap-3 rounded-lg border px-3 py-2.5 text-sm'>
+          <div className='min-w-0'>
+            <div className='text-muted-foreground text-xs'>
+              {t('Real Quota')}
+            </div>
+            <div className='mt-0.5 font-mono font-medium tabular-nums'>
+              {formatQuota(props.currentQuota)}
+            </div>
+          </div>
+          <div className='min-w-0'>
+            <div className='text-muted-foreground text-xs'>
+              {t('Bonus Quota')}
+            </div>
+            <div className='mt-0.5 font-mono font-medium tabular-nums'>
+              {formatQuota(currentBonus)}
+            </div>
+          </div>
+        </div>
+
         <div className='text-muted-foreground text-sm'>{getPreviewText()}</div>
 
         <div className='space-y-2'>
           <Label>{t('Mode')}</Label>
-          <div className='flex gap-1'>
+          <div className='flex flex-wrap gap-1'>
             {(['add', 'subtract', 'override'] as const).map((m) => (
               <Button
                 key={m}
@@ -151,12 +202,59 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
                 }}
               >
                 {m === 'add' && t('Add')}
-                {!(m === 'add') && m === 'subtract' && t('Subtract')}
-                {!(m === 'add') && !(m === 'subtract') && t('Override')}
+                {m === 'subtract' && t('Subtract')}
+                {m === 'override' && t('Override')}
               </Button>
             ))}
           </div>
         </div>
+
+        <div className='space-y-2'>
+          <Label>{t('Target')}</Label>
+          <div className='flex flex-wrap gap-1'>
+            {(['quota', 'bonus'] as const).map((item) => (
+              <Button
+                key={item}
+                type='button'
+                variant='outline'
+                size='sm'
+                className={cn(
+                  target === item &&
+                    'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+                )}
+                onClick={() => {
+                  setTarget(item)
+                  setAmount('')
+                }}
+              >
+                {item === 'quota' ? t('Quota') : t('Bonus')}
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        {showValiditySelector ? (
+          <div className='space-y-2'>
+            <Label>{t('Validity Period')}</Label>
+            <div className='flex flex-wrap gap-1'>
+              {BONUS_EXPIRE_DAY_OPTIONS.map((days) => (
+                <Button
+                  key={days}
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className={cn(
+                    expireDays === days &&
+                      'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+                  )}
+                  onClick={() => setExpireDays(days)}
+                >
+                  {days === 1 ? t('1 day') : t('{{days}} days', { days })}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <div className='space-y-2'>
           <Label>
@@ -165,7 +263,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
           <Input
             type='number'
             step={tokensOnly ? 1 : 0.000001}
-            min={mode === 'override' ? undefined : 0}
+            min={mode === 'override' && !isBonusTarget ? undefined : 0}
             placeholder={placeholder}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}

@@ -26,6 +26,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 type UserQuotaCellProps = {
   remaining: number
+  bonus?: number
   used: number
 }
 
@@ -35,26 +36,36 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
 
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
-  const hasQuota = props.remaining !== 0 || props.used !== 0
+  const bonusAmount = props.bonus ?? 0
+  const hasQuota =
+    props.remaining !== 0 || bonusAmount !== 0 || props.used !== 0
   const formattedRemaining = formatQuotaWithCurrency(props.remaining, {
+    showSymbol: false,
+  })
+  const formattedBonus = formatQuotaWithCurrency(bonusAmount, {
     showSymbol: false,
   })
   const formattedUsed = formatQuotaWithCurrency(props.used, {
     showSymbol: false,
   })
 
+  const details = [
+    { label: t('Available Balance'), value: formattedRemaining },
+    ...(bonusAmount > 0
+      ? [{ label: t('Bonus Balance'), value: formattedBonus }]
+      : []),
+    { label: t('Total Used'), value: formattedUsed },
+  ]
+
   return (
     <QuotaDetailsPopover
       title={`${t('Quota')} (${quotaUnit})`}
       triggerLabel={
         hasQuota
-          ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
+          ? `${t('Available Balance')} ${formattedRemaining}; ${t('Bonus Balance')} ${formattedBonus}; ${t('Used amount')} ${formattedUsed}`
           : t('No Quota')
       }
-      details={[
-        { label: t('Available Balance'), value: formattedRemaining },
-        { label: t('Total Used'), value: formattedUsed },
-      ]}
+      details={details}
     >
       {hasQuota ? (
         <span className='grid min-w-0 grid-cols-1 gap-y-1 text-sm tabular-nums'>
@@ -66,6 +77,15 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
           >
             {formattedRemaining}
           </span>
+          {bonusAmount > 0 ? (
+            <span
+              data-table-text='secondary'
+              className='text-warning flex items-baseline gap-1 text-xs font-normal'
+            >
+              <span>{t('Bonus')}</span>
+              <span>+{formattedBonus}</span>
+            </span>
+          ) : null}
           <span
             data-table-text='secondary'
             className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal'
