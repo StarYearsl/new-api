@@ -123,9 +123,47 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 		return err
 	}
 	if delta > 0 {
-		return model.DecreaseUserQuota(task.UserId, delta, false)
+		_, realAdded, bonusAdded, err := model.ConsumeWalletPoolUnconditional(task.UserId, delta)
+		if err != nil {
+			return err
+		}
+		if realAdded > 0 || len(bonusAdded) > 0 {
+			task.PrivateData.WalletRealConsumed += realAdded
+			task.PrivateData.WalletBonusDeductions = model.MergeBonusQuotaDeductions(task.PrivateData.WalletBonusDeductions, bonusAdded)
+			if updateErr := task.UpdatePrivateData(); updateErr != nil {
+				common.SysLog(common.LogText("failed to persist task wallet deduction breakdown (task=%s): %s", task.TaskID, updateErr.Error()))
+			}
+		}
+		return nil
 	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
+	refundAmount := -delta
+	if refundAmount <= 0 {
+		return nil
+	}
+	// 无赠金拆单记录的历史任务保持原逻辑直接退回真实余额
+	if task.PrivateData.WalletRealConsumed == 0 && len(task.PrivateData.WalletBonusDeductions) == 0 {
+		return model.IncreaseUserQuota(task.UserId, refundAmount, false)
+	}
+	remaining := refundAmount
+	refundReal := min(remaining, task.PrivateData.WalletRealConsumed)
+	if refundReal > 0 {
+		if err := model.IncreaseUserQuota(task.UserId, refundReal, false); err != nil {
+			return err
+		}
+		task.PrivateData.WalletRealConsumed -= refundReal
+		remaining -= refundReal
+	}
+	if remaining > 0 && len(task.PrivateData.WalletBonusDeductions) > 0 {
+		_, nextDeductions, err := model.RefundUserBonusDeductions(task.UserId, task.PrivateData.WalletBonusDeductions, remaining, false)
+		if err != nil {
+			return err
+		}
+		task.PrivateData.WalletBonusDeductions = nextDeductions
+	}
+	if updateErr := task.UpdatePrivateData(); updateErr != nil {
+		common.SysLog(common.LogText("failed to persist refunded task wallet breakdown (task=%s): %s", task.TaskID, updateErr.Error()))
+	}
+	return nil
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
