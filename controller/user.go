@@ -400,6 +400,9 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to access users of same or higher level")
 		return
 	}
+	if bonusQuota, bonusErr := model.GetUserActiveBonusQuotaTotal(user.Id); bonusErr == nil {
+		user.BonusQuota = bonusQuota
+	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -491,10 +494,24 @@ func GetSelf(c *gin.Context) {
 // buildSelfUserData is the single safe dashboard-user DTO used by GetSelf,
 // login and refresh. It intentionally excludes password, management PAT and
 // administrator-only remarks.
+func GetSelfBonusQuotas(c *gin.Context) {
+	id := c.GetInt("id")
+	grants, err := model.GetActiveUserBonusQuotas(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, grants)
+}
+
 func buildSelfUserData(user *model.User) map[string]any {
 	userSetting := user.GetSetting()
 	permissions := calculateUserPermissions(user.Role)
 	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
+	bonusQuota := user.BonusQuota
+	if fetchedBonus, err := model.GetUserActiveBonusQuotaTotal(user.Id); err == nil {
+		bonusQuota = fetchedBonus
+	}
 	return map[string]any{
 		"id":                user.Id,
 		"username":          user.Username,
@@ -510,6 +527,7 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"telegram_id":       user.TelegramId,
 		"group":             user.Group,
 		"quota":             user.Quota,
+		"bonus_quota":       bonusQuota,
 		"used_quota":        user.UsedQuota,
 		"request_count":     user.RequestCount,
 		"aff_code":          user.AffCode,
@@ -1084,10 +1102,12 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 }
 
 type ManageRequest struct {
-	Id     int    `json:"id"`
-	Action string `json:"action"`
-	Value  int    `json:"value"`
-	Mode   string `json:"mode"`
+	Id         int    `json:"id"`
+	Action     string `json:"action"`
+	Value      int    `json:"value"`
+	Mode       string `json:"mode"`
+	Target     string `json:"target"`
+	ExpireDays int    `json:"expire_days"`
 }
 
 // ManageUser Only admin user can do this
