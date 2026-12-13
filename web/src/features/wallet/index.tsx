@@ -18,14 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
 
+import { getUserBonusQuotas } from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
+import { BonusQuotaDialog } from './components/dialogs/bonus-quota-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
@@ -48,6 +52,7 @@ import {
   dispatchSelectedPayment,
 } from './lib'
 import type {
+  BonusQuotaRecord,
   UserWalletData,
   PaymentMethod,
   PresetAmount,
@@ -74,6 +79,9 @@ export function Wallet(props: WalletProps) {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [bonusDialogOpen, setBonusDialogOpen] = useState(false)
+  const [bonusGrants, setBonusGrants] = useState<BonusQuotaRecord[]>([])
+  const [bonusDetailsLoading, setBonusDetailsLoading] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -282,13 +290,46 @@ export function Wallet(props: WalletProps) {
     []
   )
 
+  const handleOpenBonusDetails = useCallback(async () => {
+    setBonusDetailsLoading(true)
+    try {
+      const response = await getUserBonusQuotas()
+      if (!response.success) {
+        handleServerError(response, t('Failed to load bonus balance details'))
+        return
+      }
+      const grants = Array.isArray(response.data) ? response.data : []
+      if (grants.length === 0) {
+        setUser((prev) => (prev ? { ...prev, bonus_quota: 0 } : prev))
+        toast.error(t('No bonus balance available'))
+        return
+      }
+      const activeTotal = grants.reduce(
+        (sum, item) => sum + (item.remaining_quota || 0),
+        0
+      )
+      setUser((prev) => (prev ? { ...prev, bonus_quota: activeTotal } : prev))
+      setBonusGrants(grants)
+      setBonusDialogOpen(true)
+    } catch (error) {
+      handleServerError(error, t('Failed to load bonus balance details'))
+    } finally {
+      setBonusDetailsLoading(false)
+    }
+  }, [t])
+
   return (
     <>
       <SectionPageLayout>
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
-            <WalletStatsCard user={user} loading={userLoading} />
+            <WalletStatsCard
+              user={user}
+              loading={userLoading}
+              onOpenBonusDetails={handleOpenBonusDetails}
+              bonusDetailsLoading={bonusDetailsLoading}
+            />
 
             <div
               className={
@@ -376,6 +417,12 @@ export function Wallet(props: WalletProps) {
       <BillingHistoryDialog
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
+      />
+
+      <BonusQuotaDialog
+        open={bonusDialogOpen}
+        onOpenChange={setBonusDialogOpen}
+        grants={bonusGrants}
       />
 
       <CreemConfirmDialog
