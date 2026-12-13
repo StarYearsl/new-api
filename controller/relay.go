@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -777,6 +778,9 @@ func executeTaskSubmissionWith(
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	task.PrivateData.BillingSource = relayInfo.BillingSource
 	task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+	if relayInfo.BillingSource == service.BillingSourceWallet {
+		task.PrivateData.WalletRealConsumed, task.PrivateData.WalletBonusDeductions = service.WalletBillingSnapshot(relayInfo)
+	}
 	task.PrivateData.TokenId = relayInfo.TokenId
 	task.PrivateData.NodeName = common.NodeName
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
@@ -855,6 +859,16 @@ func executeTaskSubmissionWith(
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
 		diagnostics.failed("settle", "billing_error", taskErr, true)
 		return nil, taskErr
+	}
+	if relayInfo.BillingSource == service.BillingSourceWallet {
+		realConsumed, bonusDeductions := service.WalletBillingSnapshot(relayInfo)
+		if realConsumed != task.PrivateData.WalletRealConsumed || !slices.Equal(bonusDeductions, task.PrivateData.WalletBonusDeductions) {
+			task.PrivateData.WalletRealConsumed = realConsumed
+			task.PrivateData.WalletBonusDeductions = bonusDeductions
+			if updateErr := task.UpdatePrivateData(); updateErr != nil {
+				logger.LogWarn(c, common.LogText("failed to persist settled wallet breakdown for task %s: %s", task.TaskID, updateErr.Error()))
+			}
+		}
 	}
 	perfmetrics.RecordImmediateTaskResult(relayInfo, result.Immediate)
 	if task.Status != model.TaskStatusFailure {
