@@ -344,6 +344,7 @@ func migrateDB() error {
 		&Channel{},
 		&Token{},
 		&User{},
+		&UserBonusQuota{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},
