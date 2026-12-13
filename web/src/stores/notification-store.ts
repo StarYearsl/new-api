@@ -24,14 +24,18 @@ interface NotificationState {
   lastReadNotice: string
   // Array of read announcement keys (id or content hash)
   readAnnouncementKeys: string[]
+  // Array of seen popup announcement keys (content-aware fingerprints)
+  seenPopupAnnouncementKeys: string[]
   // Timestamp of last "Close Today" action
   closedUntilDate: string | null
 
   // Actions
   markNoticeRead: (noticeContent: string) => void
   markAnnouncementsRead: (keys: string[]) => void
+  markPopupAnnouncementsSeen: (keys: string[]) => void
   setClosedUntilDate: (date: string | null) => void
   isAnnouncementRead: (key: string) => boolean
+  isPopupAnnouncementSeen: (key: string) => boolean
   isNoticeClosed: () => boolean
 }
 
@@ -44,6 +48,7 @@ export const useNotificationStore = create<NotificationState>()(
     (set, get) => ({
       lastReadNotice: '',
       readAnnouncementKeys: [],
+      seenPopupAnnouncementKeys: [],
       closedUntilDate: null,
 
       markNoticeRead: (noticeContent: string) => {
@@ -60,12 +65,24 @@ export const useNotificationStore = create<NotificationState>()(
         }))
       },
 
+      markPopupAnnouncementsSeen: (keys: string[]) => {
+        set((state) => ({
+          seenPopupAnnouncementKeys: [
+            ...new Set([...state.seenPopupAnnouncementKeys, ...keys]),
+          ],
+        }))
+      },
+
       setClosedUntilDate: (date: string | null) => {
         set({ closedUntilDate: date })
       },
 
       isAnnouncementRead: (key: string) => {
         return get().readAnnouncementKeys.includes(key)
+      },
+
+      isPopupAnnouncementSeen: (key: string) => {
+        return get().seenPopupAnnouncementKeys.includes(key)
       },
 
       isNoticeClosed: () => {
@@ -81,6 +98,7 @@ export const useNotificationStore = create<NotificationState>()(
       partialize: (state) => ({
         lastReadNotice: state.lastReadNotice,
         readAnnouncementKeys: state.readAnnouncementKeys,
+        seenPopupAnnouncementKeys: state.seenPopupAnnouncementKeys,
         closedUntilDate: state.closedUntilDate,
       }),
     }
