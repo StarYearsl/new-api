@@ -206,6 +206,11 @@ func validateAnnouncements(announcementsStr string) error {
 				return common.NewMessage("Announcement #{{index}} note cannot exceed 100 characters", map[string]any{"index": i + 1})
 			}
 		}
+		if popup, exists := ann["popup"]; exists {
+			if _, ok := popup.(bool); !ok {
+				return common.NewMessage("Announcement #{{index}} has an invalid popup value", map[string]any{"index": i + 1})
+			}
+		}
 	}
 	return nil
 }

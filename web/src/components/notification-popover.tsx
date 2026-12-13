@@ -50,6 +50,7 @@ interface AnnouncementItem {
   content?: string
   extra?: string
   publishDate?: string | Date
+  popup?: boolean
 }
 
 interface NotificationPopoverProps {
