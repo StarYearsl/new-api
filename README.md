@@ -23,6 +23,28 @@
 - **多语言支持**
   - 在 `web/src/i18n/config.ts` 中为 7 种界面语言（`en`、`zhCN`、`zhTW`、`fr`、`ru`、`ja`、`vi`）补充新增文案与校验错误翻译。
 
+### 2. 版本号绑定与时效赠金（获赠余额）系统
+
+- **版本号绑定**
+  - 将仓库根目录 `VERSION` 写入 `v1.0.0-rc.52`，解决 Docker 镜像构建与启动后显示“未知版本”的问题。
+- **用户钱包「获赠余额」与明细弹窗**
+  - 用户钱包顶部统计卡片调整为 4 项，顺序为：**当前余额 → 获赠余额 → 总用量 → API 请求**，并在「获赠余额」卡片中新增「明细」按钮。
+  - 点击「明细」实时请求 `GET /api/user/self/bonus_quotas`（对应 PAT 作用域 `wallet:read`）：若当前无有效赠金，则弹出红色错误提示「当前无赠金」；若存在有效赠金，则弹窗列表展示 **金额、获赠时间、失效时间、剩余额度**（仅展示未过期且剩余额度大于 0 的赠金，按失效时间从早到晚排序）。
+  - 涉及文件：`router/api-router.go`、`middleware/access_token_routes.go`、`controller/user.go`、`web/src/features/wallet/types.ts`、`web/src/features/wallet/api.ts`、`web/src/features/wallet/components/wallet-stats-card.tsx`、`web/src/features/wallet/components/dialogs/bonus-quota-dialog.tsx`、`web/src/features/wallet/index.tsx`、`web/src/features/wallet/__tests__/wallet-bonus-quota.test.tsx`。
+- **管理员用户额度调整支持「赠金」与时效设置**
+  - 在用户管理列表额度列与「调整额度」弹窗中分别展示用户的 **真实额度** 与 **获赠额度**。
+  - 「调整额度」弹窗保留原有模式（增加 / 扣除 / 覆盖），新增 **对象** 选择（`额度` / `赠金`）；当选择「赠金」时：
+    - **增加 / 覆盖**：展示 **时效** 选择（默认 `3 天`，可选 `1 / 3 / 7 / 30 / 90 天`），按 `now + N × 86400s` 精确计算失效时间（覆盖模式先清空现有有效赠金，新值大于 0 时再生成一条对应时效的赠金记录）。
+    - **扣除**：隐藏时效选择，按到期时间从早到晚（`expires_at ASC, id ASC`）扣减现有有效赠金，超出有效赠金总额时报错。
+  - 管理员调整赠金均写入对应审计日志模板（`user.bonus_quota_add`、`user.bonus_quota_subtract`、`user.bonus_quota_override`）。
+  - 涉及文件：`controller/user_quota.go`、`controller/audit.go`、`web/src/features/users/types.ts`、`web/src/features/users/components/user-quota-cell.tsx`、`web/src/features/users/components/user-quota-dialog.tsx`、`web/src/features/users/components/users-columns.tsx`、`web/src/features/users/components/users-mutate-drawer.tsx`、`web/src/features/users/components/__tests__/user-quota-dialog.test.tsx`。
+- **先消耗赠金（到期早优先）后消耗真实余额与自动清理机制**
+  - 新增 `user_bonus_quotas` 数据表（支持 SQLite / MySQL / PostgreSQL，随主库 `AutoMigrate` 自动创建），并在标准 API 代理（`WalletFunding` / `BillingSession`）、Realtime WebSocket 与异步任务（`TaskPrivateData` / `task_billing`）全链路生效。
+  - 可用钱包额度检查与低余额预警均以 `真实余额 + 有效赠金` 合并计算；扣费时严格按 `expires_at ASC, id ASC` 优先消耗最早到期的有效赠金，不足部分无缝扣减真实余额（预扣失败时原子回滚赠金）。
+  - 结算补扣（`delta > 0`）优先扣减有效赠金，超出部分记入真实余额；结算退差（`delta < 0`）或请求/任务失败退款时，优先退回真实余额，剩余部分按原扣减记录逆序（到期晚优先）退回仍未过期的赠金批次（已过期赠金不复活）。
+  - 在 Master 节点定时清理任务（`service/auth_cleanup.go`）中接入过期/耗尽赠金记录自动物理清理（保留 24 小时宽限期以便在途任务对账），避免长期占用存储空间。
+  - 涉及文件：`model/user_bonus_quota.go`、`model/user_bonus_quota_test.go`、`model/main.go`、`model/user.go`、`model/task.go`、`model/quota_reminder.go`、`service/funding_source.go`、`service/billing_session.go`、`service/quota.go`、`service/task_billing.go`、`service/auth_cleanup.go`、`controller/relay.go`、`web/src/i18n/config.ts`。
+
 ---
 
 ## 原项目与许可协议
