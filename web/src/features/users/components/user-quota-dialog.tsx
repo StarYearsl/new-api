@@ -63,6 +63,8 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const amountValue = Number.parseFloat(amount) || 0
   const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
   const isBonusTarget = target === 'bonus'
+  const exceedsBonusBalance =
+    isBonusTarget && mode === 'subtract' && quotaValue > currentBonus
   const showValiditySelector =
     isBonusTarget && (mode === 'add' || mode === 'override')
 
@@ -81,7 +83,9 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
       case 'add':
         return `${targetLabel}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
       case 'subtract':
-        return `${targetLabel}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
+        return exceedsBonusBalance
+          ? `${targetLabel}: ${formatQuota(current)}  -${formatQuota(val)} (${t('Insufficient bonus quota')})`
+          : `${targetLabel}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
       case 'override': {
         const overrideQuota = parseQuotaFromDollars(
           isBonusTarget ? Math.max(amountValue, 0) : amountValue
@@ -96,6 +100,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const handleConfirm = async () => {
     if (!amount && mode !== 'override') return
     if (quotaValue <= 0 && mode !== 'override') return
+    if (exceedsBonusBalance) return
 
     setLoading(true)
     try {
@@ -155,7 +160,11 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
           <Button type='button' variant='outline' onClick={handleCancel}>
             {t('Cancel')}
           </Button>
-          <Button type='button' onClick={handleConfirm} disabled={loading}>
+          <Button
+            type='button'
+            onClick={handleConfirm}
+            disabled={loading || exceedsBonusBalance}
+          >
             {loading ? t('Processing...') : t('Confirm')}
           </Button>
         </>
@@ -181,7 +190,14 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
           </div>
         </div>
 
-        <div className='text-muted-foreground text-sm'>{getPreviewText()}</div>
+        <div
+          className={cn(
+            'text-sm',
+            exceedsBonusBalance ? 'text-destructive' : 'text-muted-foreground'
+          )}
+        >
+          {getPreviewText()}
+        </div>
 
         <div className='space-y-2'>
           <Label>{t('Mode')}</Label>
@@ -264,6 +280,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
             type='number'
             step={tokensOnly ? 1 : 0.000001}
             min={mode === 'override' && !isBonusTarget ? undefined : 0}
+            aria-invalid={exceedsBonusBalance || undefined}
             placeholder={placeholder}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
@@ -271,6 +288,11 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
               if (e.key === 'Enter') handleConfirm()
             }}
           />
+          {exceedsBonusBalance ? (
+            <p className='text-destructive text-xs' role='alert'>
+              {t('Cannot subtract more than current bonus quota')}
+            </p>
+          ) : null}
         </div>
       </div>
     </Dialog>

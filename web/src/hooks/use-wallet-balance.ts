@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 
-import { getSelf } from '@/lib/api'
+import { getSelfBalance } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -62,15 +62,17 @@ export function useWalletBalance() {
     queryKey: getSelfWalletBalanceQueryKey(userId),
     enabled: isAuthenticated,
     queryFn: async (): Promise<SelfWalletBalance> => {
-      const response = await getSelf()
+      const response = await getSelfBalance()
       if (!response?.success || !response.data) {
         throw new Error(response?.message || 'Failed to load user balance')
       }
-      const data = response.data as { quota?: number; bonus_quota?: number }
-      return toSelfWalletBalance(data.quota, data.bonus_quota)
+      return toSelfWalletBalance(
+        response.data.quota,
+        response.data.bonus_quota
+      )
     },
     staleTime: 15_000,
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnMount: true,

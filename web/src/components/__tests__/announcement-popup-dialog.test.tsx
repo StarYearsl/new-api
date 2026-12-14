@@ -27,6 +27,10 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
 
+import {
+  getLegacyPopupAnnouncementKey,
+  getPopupAnnouncementKey,
+} from '@/lib/announcement'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
@@ -294,4 +298,36 @@ test('paginates multiple unseen popup announcements and only permits closing on 
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
   expect(screen.getByText('First popup page updated')).toBeInTheDocument()
   expect(screen.queryByText('Second popup page')).not.toBeInTheDocument()
+})
+
+test('prunes stale popup keys, uses unsigned hashes, and migrates legacy signed keys without re-opening', async () => {
+  const activeAnnouncement = {
+    id: 41,
+    content: 'Announcement whose legacy signed hash may be negative',
+    publishDate: '2026-12-13T10:00:00Z',
+    type: 'info',
+    popup: true,
+  }
+  const unsignedKey = getPopupAnnouncementKey(activeAnnouncement)
+  const legacyKey = getLegacyPopupAnnouncementKey(activeAnnouncement)
+
+  expect(legacyKey).toMatch(/:-/)
+  expect(unsignedKey).not.toMatch(/:-/)
+  expect(unsignedKey).not.toBe(legacyKey)
+
+  useNotificationStore
+    .getState()
+    .setSeenPopupAnnouncementKeys([
+      legacyKey,
+      'popup:id:999:stale-removed-announcement',
+    ])
+
+  await renderPopupDialog({ announcements: [activeAnnouncement] })
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await waitFor(() => {
+    expect(useNotificationStore.getState().seenPopupAnnouncementKeys).toEqual([
+      unsignedKey,
+    ])
+  })
 })

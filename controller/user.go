@@ -503,6 +503,24 @@ func GetSelf(c *gin.Context) {
 // buildSelfUserData is the single safe dashboard-user DTO used by GetSelf,
 // login and refresh. It intentionally excludes password, management PAT and
 // administrator-only remarks.
+func GetSelfBalance(c *gin.Context) {
+	id := c.GetInt("id")
+	quota, err := model.GetUserQuota(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	bonusQuota, err := model.GetUserActiveBonusQuotaTotal(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"quota":       quota,
+		"bonus_quota": bonusQuota,
+	})
+}
+
 func GetSelfBonusQuotas(c *gin.Context) {
 	id := c.GetInt("id")
 	grants, err := model.GetActiveUserBonusQuotas(id)

@@ -33,6 +33,7 @@ interface NotificationState {
   markNoticeRead: (noticeContent: string) => void
   markAnnouncementsRead: (keys: string[]) => void
   markPopupAnnouncementsSeen: (keys: string[]) => void
+  setSeenPopupAnnouncementKeys: (keys: string[]) => void
   setClosedUntilDate: (date: string | null) => void
   isAnnouncementRead: (key: string) => boolean
   isPopupAnnouncementSeen: (key: string) => boolean
@@ -71,6 +72,10 @@ export const useNotificationStore = create<NotificationState>()(
             ...new Set([...state.seenPopupAnnouncementKeys, ...keys]),
           ],
         }))
+      },
+
+      setSeenPopupAnnouncementKeys: (keys: string[]) => {
+        set({ seenPopupAnnouncementKeys: [...new Set(keys)] })
       },
 
       setClosedUntilDate: (date: string | null) => {

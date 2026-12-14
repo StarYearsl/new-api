@@ -2,8 +2,11 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
@@ -26,7 +29,7 @@ type UserBonusQuota struct {
 	UserId         int   `json:"user_id" gorm:"not null;index:idx_user_bonus_user_exp,priority:1"`
 	TotalQuota     int   `json:"total_quota" gorm:"type:bigint;not null;default:0"`
 	RemainingQuota int   `json:"remaining_quota" gorm:"type:bigint;not null;default:0"`
-	GrantedAt      int64 `json:"granted_at" gorm:"type:bigint;not null;index"`
+	GrantedAt      int64 `json:"granted_at" gorm:"type:bigint;not null"`
 	ExpiresAt      int64 `json:"expires_at" gorm:"type:bigint;not null;index:idx_user_bonus_user_exp,priority:2;index"`
 	DepletedAt     int64 `json:"-" gorm:"type:bigint;not null;default:0;index"`
 	OperatorId     int   `json:"-" gorm:"type:int;not null;default:0"`
@@ -97,23 +100,128 @@ func GetActiveUserBonusQuotas(userID int) ([]UserBonusQuota, error) {
 	return grants, nil
 }
 
-// GetUserActiveBonusQuotaTotal returns the sum of remaining quota across all active bonus grants.
-func GetUserActiveBonusQuotaTotal(userID int) (int, error) {
-	if userID <= 0 {
-		return 0, nil
+type bonusQuotaSummary struct {
+	total             int
+	earliestExpiresAt int64
+}
+
+func getUserBonusSummaryCacheKey(userID int) string {
+	return fmt.Sprintf("user_bonus_summary:%d", userID)
+}
+
+func cacheGetUserBonusSummary(userID int) (bonusQuotaSummary, bool) {
+	if !common.RedisEnabled || common.RDB == nil || userID <= 0 {
+		return bonusQuotaSummary{}, false
 	}
-	var total int64
+	raw, err := common.RedisGet(getUserBonusSummaryCacheKey(userID))
+	if err != nil {
+		return bonusQuotaSummary{}, false
+	}
+	totalStr, expStr, ok := strings.Cut(raw, ":")
+	if !ok {
+		return bonusQuotaSummary{}, false
+	}
+	total, err := strconv.ParseInt(totalStr, 10, 64)
+	if err != nil || total < 0 {
+		return bonusQuotaSummary{}, false
+	}
+	earliestExpiresAt, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || earliestExpiresAt < 0 {
+		return bonusQuotaSummary{}, false
+	}
+	if total > 0 && (earliestExpiresAt == 0 || earliestExpiresAt <= common.GetTimestamp()) {
+		return bonusQuotaSummary{}, false
+	}
+	return bonusQuotaSummary{
+		total:             clampBonusTotal(total),
+		earliestExpiresAt: earliestExpiresAt,
+	}, true
+}
+
+func cacheSetUserBonusSummary(userID int, summary bonusQuotaSummary) {
+	if !common.RedisEnabled || common.RDB == nil || userID <= 0 {
+		return
+	}
+	ttlSec := int64(userCacheTTLSeconds())
+	if summary.total > 0 && summary.earliestExpiresAt > 0 {
+		remaining := summary.earliestExpiresAt - common.GetTimestamp()
+		if remaining <= 0 {
+			invalidateUserBonusSummaryCache(userID)
+			return
+		}
+		ttlSec = min(ttlSec, remaining)
+	}
+	if ttlSec <= 0 {
+		ttlSec = 1
+	}
+	value := fmt.Sprintf("%d:%d", summary.total, summary.earliestExpiresAt)
+	if err := common.RedisSet(getUserBonusSummaryCacheKey(userID), value, time.Duration(ttlSec)*time.Second); err != nil {
+		common.SysLog(common.LogText("failed to cache bonus quota summary for user %d: %s", userID, err.Error()))
+	}
+}
+
+func invalidateUserBonusSummaryCache(userID int) {
+	if !common.RedisEnabled || common.RDB == nil || userID <= 0 {
+		return
+	}
+	if err := common.RedisDelKey(getUserBonusSummaryCacheKey(userID)); err != nil {
+		common.SysLog(common.LogText("failed to invalidate bonus quota summary cache for user %d: %s", userID, err.Error()))
+	}
+}
+
+func getUserBonusSummaryFromDB(userID int) (bonusQuotaSummary, error) {
+	if userID <= 0 {
+		return bonusQuotaSummary{}, nil
+	}
+	var row struct {
+		Total             int64 `gorm:"column:total"`
+		EarliestExpiresAt int64 `gorm:"column:earliest_expires_at"`
+	}
 	err := DB.Model(&UserBonusQuota{}).
 		Where("user_id = ? AND expires_at > ? AND remaining_quota > 0", userID, common.GetTimestamp()).
-		Select("COALESCE(SUM(remaining_quota), 0)").
-		Scan(&total).Error
+		Select("COALESCE(SUM(remaining_quota), 0) AS total, COALESCE(MIN(expires_at), 0) AS earliest_expires_at").
+		Scan(&row).Error
 	if err != nil {
 		if isMissingBonusQuotaTableError(err) {
-			return 0, nil
+			return bonusQuotaSummary{}, nil
 		}
+		return bonusQuotaSummary{}, err
+	}
+	total := clampBonusTotal(row.Total)
+	earliest := row.EarliestExpiresAt
+	if total == 0 {
+		earliest = 0
+	}
+	return bonusQuotaSummary{
+		total:             total,
+		earliestExpiresAt: earliest,
+	}, nil
+}
+
+func getUserBonusSummary(userID int, fromDB bool) (bonusQuotaSummary, error) {
+	if userID <= 0 {
+		return bonusQuotaSummary{}, nil
+	}
+	if !fromDB {
+		if cached, ok := cacheGetUserBonusSummary(userID); ok {
+			return cached, nil
+		}
+	}
+	summary, err := getUserBonusSummaryFromDB(userID)
+	if err != nil {
+		return bonusQuotaSummary{}, err
+	}
+	cacheSetUserBonusSummary(userID, summary)
+	return summary, nil
+}
+
+// GetUserActiveBonusQuotaTotal returns the sum of remaining quota across all active bonus grants.
+func GetUserActiveBonusQuotaTotal(userID int) (int, error) {
+	summary, err := getUserBonusSummary(userID, false)
+	if err != nil {
 		return 0, err
 	}
-	return clampBonusTotal(total), nil
+	return summary.total, nil
 }
 
 // GetUsersActiveBonusQuotaTotals batch-fetches active bonus totals for multiple users.
@@ -173,11 +281,11 @@ func GetUserSpendableWalletQuota(userID int, fromDB bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	bonusQuota, err := GetUserActiveBonusQuotaTotal(userID)
+	bonusSummary, err := getUserBonusSummary(userID, fromDB)
 	if err != nil {
 		return 0, err
 	}
-	sum := int64(realQuota) + int64(bonusQuota)
+	sum := int64(realQuota) + int64(bonusSummary.total)
 	if sum > int64(common.MaxWalletQuota) {
 		return common.MaxWalletQuota, nil
 	}
@@ -217,9 +325,20 @@ func ReserveUserBonusQuota(userID int, maxAmount int) (int, []BonusQuotaDeductio
 		return 0, nil, nil
 	}
 
+	// Fast-path check: skip opening a FOR UPDATE transaction when the user has
+	// no active bonus grants (avoids DB round-trip with Redis and prevents
+	// MySQL InnoDB empty-range gap lock contention).
+	summary, err := getUserBonusSummary(userID, false)
+	if err != nil {
+		return 0, nil, err
+	}
+	if summary.total <= 0 {
+		return 0, nil, nil
+	}
+
 	var consumed int
 	var deductions []BonusQuotaDeduction
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		now := common.GetTimestamp()
 		var grants []UserBonusQuota
 		if err := lockForUpdate(tx).
@@ -260,6 +379,7 @@ func ReserveUserBonusQuota(userID int, maxAmount int) (int, []BonusQuotaDeductio
 		}
 		return 0, nil, err
 	}
+	invalidateUserBonusSummaryCache(userID)
 	return consumed, deductions, nil
 }
 
@@ -320,6 +440,10 @@ func RefundUserBonusDeductions(userID int, deductions []BonusQuotaDeduction, amo
 			return 0, nil, nil
 		}
 		return 0, deductions, err
+	}
+
+	if refunded > 0 {
+		invalidateUserBonusSummaryCache(userID)
 	}
 
 	remaining := make([]BonusQuotaDeduction, 0, len(updated))
@@ -532,6 +656,7 @@ func AdjustUserBonusQuota(userID, operatorID, operatorRole int, mode string, val
 		return nil, err
 	}
 
+	invalidateUserBonusSummaryCache(userID)
 	if adjustment.After > adjustment.Before {
 		rearmWalletQuotaReminderIfRecovered(userID)
 	}
@@ -540,16 +665,29 @@ func AdjustUserBonusQuota(userID, operatorID, operatorRole int, mode string, val
 
 // DeleteStaleUserBonusQuotas physically removes bonus quota records that have been
 // expired or depleted beyond the cleanup grace period.
+// Split into two separate DELETE statements so each predicate can use its own index
+// (expires_at and depleted_at) without cross-column OR full table scans.
 func DeleteStaleUserBonusQuotas(now int64) (int64, error) {
 	cutoff := now - BonusQuotaCleanupGraceSeconds
-	res := DB.Where(
-		"expires_at <= ? OR (remaining_quota <= 0 AND depleted_at > 0 AND depleted_at <= ?)",
-		cutoff, cutoff,
-	).Delete(&UserBonusQuota{})
-	if res.Error != nil && isMissingBonusQuotaTableError(res.Error) {
-		return 0, nil
+	expiredRes := DB.Where("expires_at <= ?", cutoff).Delete(&UserBonusQuota{})
+	if expiredRes.Error != nil {
+		if isMissingBonusQuotaTableError(expiredRes.Error) {
+			return 0, nil
+		}
+		return 0, expiredRes.Error
 	}
-	return res.RowsAffected, res.Error
+
+	depletedRes := DB.Where(
+		"remaining_quota <= 0 AND depleted_at > 0 AND depleted_at <= ?",
+		cutoff,
+	).Delete(&UserBonusQuota{})
+	if depletedRes.Error != nil {
+		if isMissingBonusQuotaTableError(depletedRes.Error) {
+			return expiredRes.RowsAffected, nil
+		}
+		return expiredRes.RowsAffected, depletedRes.Error
+	}
+	return expiredRes.RowsAffected + depletedRes.RowsAffected, nil
 }
 
 type UserBalanceStats struct {

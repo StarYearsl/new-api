@@ -109,3 +109,40 @@ test('shows real and bonus quotas, toggles validity options by target/mode, and 
   })
   expect(onSuccess).toHaveBeenCalledTimes(1)
 })
+
+test('blocks submitting bonus subtraction exceeding current bonus quota and avoids negative preview', async () => {
+  const user = userEvent.setup()
+
+  render(
+    <UserQuotaDialog
+      open
+      onOpenChange={vi.fn()}
+      userId={7}
+      currentQuota={1_000_000}
+      currentBonusQuota={500_000} // $1
+      onSuccess={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Bonus' }))
+  await user.click(screen.getByRole('button', { name: 'Subtract' }))
+
+  const input = screen.getByRole('spinbutton')
+  await user.clear(input)
+  await user.type(input, '2') // $2 > $1 bonus
+
+  expect(
+    screen.getByRole('alert')
+  ).toHaveTextContent('Cannot subtract more than current bonus quota')
+  expect(screen.queryByText(/= -\$/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+
+  await user.keyboard('{Enter}')
+  expect(mockedAdjustUserQuota).not.toHaveBeenCalled()
+
+  // Lowering within bonus balance clears the error and re-enables Confirm.
+  await user.clear(input)
+  await user.type(input, '0.5')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
+})

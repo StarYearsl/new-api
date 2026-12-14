@@ -31,6 +31,7 @@ import {
   getPopupAnnouncementKey,
   getUnseenPopupAnnouncements,
   isPopupSuppressedPath,
+  pruneSeenPopupAnnouncementKeys,
   type AnnouncementRecord,
 } from '@/lib/announcement'
 import { getAnnouncementColorClass } from '@/lib/colors'
@@ -67,6 +68,9 @@ export function AnnouncementPopupDialog() {
   const markPopupAnnouncementsSeen = useNotificationStore(
     (state) => state.markPopupAnnouncementsSeen
   )
+  const setSeenPopupAnnouncementKeys = useNotificationStore(
+    (state) => state.setSeenPopupAnnouncementKeys
+  )
   const markAnnouncementsRead = useNotificationStore(
     (state) => state.markAnnouncementsRead
   )
@@ -83,19 +87,35 @@ export function AnnouncementPopupDialog() {
       return
     }
 
-    if (queue.length > 0) return
     if (!status || status.announcements_enabled !== true) return
     if (!Array.isArray(status.announcements)) return
 
-    const unseen = getUnseenPopupAnnouncements(
-      status.announcements as AnnouncementRecord[],
+    const announcements = status.announcements as AnnouncementRecord[]
+    const prunedKeys = pruneSeenPopupAnnouncementKeys(
+      announcements,
       seenPopupAnnouncementKeys
     )
+    const keysChanged =
+      prunedKeys.length !== seenPopupAnnouncementKeys.length ||
+      prunedKeys.some((key, index) => key !== seenPopupAnnouncementKeys[index])
+    if (keysChanged) {
+      setSeenPopupAnnouncementKeys(prunedKeys)
+    }
+
+    if (queue.length > 0) return
+
+    const unseen = getUnseenPopupAnnouncements(announcements, prunedKeys)
     if (unseen.length > 0) {
       setQueue(unseen)
       setCurrentIndex(0)
     }
-  }, [canShowPopup, queue.length, seenPopupAnnouncementKeys, status])
+  }, [
+    canShowPopup,
+    queue.length,
+    seenPopupAnnouncementKeys,
+    setSeenPopupAnnouncementKeys,
+    status,
+  ])
 
   const total = queue.length
   const safeIndex = total > 0 ? Math.min(currentIndex, total - 1) : 0

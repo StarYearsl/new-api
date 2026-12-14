@@ -1,7 +1,9 @@
 package model
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
@@ -251,4 +253,88 @@ func TestGetUserBalanceStatsSkipsNegativeAndDeletedUsers(t *testing.T) {
 	assert.Equal(t, int64(350), stats.RealQuota)  // 100 + 250 (negative -80 and deleted 999 skipped)
 	assert.Equal(t, int64(100), stats.BonusQuota) // 40 + 60
 	assert.Equal(t, int64(450), stats.TotalQuota)
+}
+
+func TestBonusQuotaSummaryRedisCacheAndInvalidation(t *testing.T) {
+	user := setupBonusQuotaTestDB(t)
+	mr := useUserCacheMiniRedis(t)
+	common.SyncFrequency = 60
+
+	cacheKey := getUserBonusSummaryCacheKey(user.Id)
+
+	// 1. User with no active bonus hydrates "0:0" into Redis.
+	total, err := GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 0, total)
+	cached, err := mr.Get(cacheKey)
+	require.NoError(t, err)
+	assert.Equal(t, "0:0", cached)
+
+	// Fast-path skip: ReserveUserBonusQuota returns 0 without mutating DB when Redis says 0:0.
+	// Insert a row directly behind Redis's back to prove ReserveUserBonusQuota honors the 0:0 fast path.
+	now := common.GetTimestamp()
+	sneakyGrant := &UserBonusQuota{UserId: user.Id, TotalQuota: 50, RemainingQuota: 50, GrantedAt: now, ExpiresAt: now + 3600}
+	require.NoError(t, DB.Create(sneakyGrant).Error)
+	consumed, deductions, err := ReserveUserBonusQuota(user.Id, 20)
+	require.NoError(t, err)
+	assert.Equal(t, 0, consumed)
+	assert.Empty(t, deductions)
+
+	// GetUserSpendableWalletQuota with fromDB=true bypasses Redis cache and refreshes it.
+	spendable, err := GetUserSpendableWalletQuota(user.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, 150, spendable) // real 100 + bonus 50
+	cached, err = mr.Get(cacheKey)
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("50:%d", sneakyGrant.ExpiresAt), cached)
+
+	// 2. Admin adjustment invalidates Redis cache immediately.
+	_, err = AdjustUserBonusQuota(user.Id, 1, common.RoleRootUser, "add", 70, 1)
+	require.NoError(t, err)
+	assert.False(t, mr.Exists(cacheKey))
+
+	total, err = GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 120, total)
+	assert.True(t, mr.Exists(cacheKey))
+
+	// 3. ReserveUserBonusQuota consumes and invalidates Redis cache.
+	consumed, deductions, err = ReserveUserBonusQuota(user.Id, 30)
+	require.NoError(t, err)
+	assert.Equal(t, 30, consumed)
+	require.Len(t, deductions, 1)
+	assert.False(t, mr.Exists(cacheKey))
+
+	// Re-hydrate after reserve -> 90 remaining.
+	total, err = GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 90, total)
+	assert.True(t, mr.Exists(cacheKey))
+
+	// 4. RefundUserBonusDeductions invalidates Redis cache.
+	refunded, _, err := RefundUserBonusDeductions(user.Id, deductions, 10, false)
+	require.NoError(t, err)
+	assert.Equal(t, 10, refunded)
+	assert.False(t, mr.Exists(cacheKey))
+
+	total, err = GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 100, total)
+
+	// 5. TTL is capped by earliest_expires_at - now when grant expires sooner than SYNC_FREQUENCY.
+	soonExp := common.GetTimestamp() + 5
+	require.NoError(t, DB.Model(&UserBonusQuota{}).Where("id = ?", sneakyGrant.Id).Update("expires_at", soonExp).Error)
+	invalidateUserBonusSummaryCache(user.Id)
+	total, err = GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 100, total)
+	ttl := mr.TTL(cacheKey)
+	assert.Greater(t, ttl, time.Duration(0))
+	assert.LessOrEqual(t, ttl, 5*time.Second)
+
+	// 6. Expired earliest_expires_at in Redis is treated as cache miss and re-queried.
+	require.NoError(t, mr.Set(cacheKey, fmt.Sprintf("999:%d", common.GetTimestamp()-5)))
+	total, err = GetUserActiveBonusQuotaTotal(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 100, total)
 }

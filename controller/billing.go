@@ -24,7 +24,7 @@ func GetSubscription(c *gin.Context) {
 		}
 	} else {
 		userId := c.GetInt("id")
-		remainQuota, err = model.GetUserQuota(userId, false)
+		remainQuota, err = model.GetUserSpendableWalletQuota(userId, false)
 		if err == nil {
 			usedQuota, err = model.GetUserUsedQuota(userId)
 		}

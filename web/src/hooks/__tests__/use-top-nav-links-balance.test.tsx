@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
 
-import { getSelf } from '@/lib/api'
+import { getSelfBalance } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useTopNavLinks } from '../use-top-nav-links'
@@ -41,10 +41,10 @@ vi.mock('@/hooks/use-status', () => ({
 }))
 
 vi.mock('@/lib/api', () => ({
-  getSelf: vi.fn(),
+  getSelfBalance: vi.fn(),
 }))
 
-const mockedGetSelf = vi.mocked(getSelf)
+const mockedGetSelfBalance = vi.mocked(getSelfBalance)
 
 function TopNavHarness() {
   const links = useTopNavLinks()
@@ -75,15 +75,15 @@ function renderWithQueryClient() {
 }
 
 beforeEach(() => {
-  mockedGetSelf.mockReset()
+  mockedGetSelfBalance.mockReset()
   useAuthStore.getState().auth.reset()
 })
 
-test('hides top nav balance and does not call getSelf when unauthenticated', () => {
+test('hides top nav balance and does not call getSelfBalance when unauthenticated', () => {
   renderWithQueryClient()
 
   expect(screen.queryByRole('link', { name: /Balance/i })).toBeNull()
-  expect(mockedGetSelf).not.toHaveBeenCalled()
+  expect(mockedGetSelfBalance).not.toHaveBeenCalled()
 })
 
 test('shows real-time combined real + bonus balance linking to /wallet when authenticated', async () => {
@@ -94,10 +94,9 @@ test('shows real-time combined real + bonus balance linking to /wallet when auth
     quota: 500_000,
     bonus_quota: 0,
   })
-  mockedGetSelf.mockResolvedValue({
+  mockedGetSelfBalance.mockResolvedValue({
     success: true,
     data: {
-      id: 7,
       quota: 1_500_000, // $3.00
       bonus_quota: 500_000, // $1.00 -> total $4.00
     },
@@ -106,7 +105,7 @@ test('shows real-time combined real + bonus balance linking to /wallet when auth
   renderWithQueryClient()
 
   await waitFor(() => {
-    expect(mockedGetSelf).toHaveBeenCalledTimes(1)
+    expect(mockedGetSelfBalance).toHaveBeenCalledTimes(1)
     const link = screen.getByRole('link', { name: 'Balance $4' })
     expect(link.getAttribute('href')).toBe('/wallet')
   })

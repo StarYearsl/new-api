@@ -48,6 +48,17 @@ export async function getSelf() {
   return res.data
 }
 
+export async function getSelfBalance(): Promise<{
+  success: boolean
+  message?: string
+  data?: { quota?: number; bonus_quota?: number }
+}> {
+  const res = await api.get('/api/user/self/balance', {
+    skipErrorHandler: true,
+  })
+  return res.data
+}
+
 export async function getUserModels(): Promise<{
   success: boolean
   message?: string

@@ -27,6 +27,7 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import {
   getSelfWalletBalanceQueryKey,
   toSelfWalletBalance,
+  type SelfWalletBalance,
 } from '@/hooks/use-wallet-balance'
 import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -315,9 +316,9 @@ export function Wallet(props: WalletProps) {
       if (grants.length === 0) {
         setUser((prev) => (prev ? { ...prev, bonus_quota: 0 } : prev))
         if (user?.id) {
-          queryClient.setQueryData(
+          queryClient.setQueryData<SelfWalletBalance>(
             getSelfWalletBalanceQueryKey(user.id),
-            toSelfWalletBalance(user.quota, 0)
+            (prev) => toSelfWalletBalance(prev?.quota ?? user.quota, 0)
           )
         }
         toast.error(t('No bonus balance available'))
@@ -329,9 +330,9 @@ export function Wallet(props: WalletProps) {
       )
       setUser((prev) => (prev ? { ...prev, bonus_quota: activeTotal } : prev))
       if (user?.id) {
-        queryClient.setQueryData(
+        queryClient.setQueryData<SelfWalletBalance>(
           getSelfWalletBalanceQueryKey(user.id),
-          toSelfWalletBalance(user.quota, activeTotal)
+          (prev) => toSelfWalletBalance(prev?.quota ?? user.quota, activeTotal)
         )
       }
       setBonusGrants(grants)

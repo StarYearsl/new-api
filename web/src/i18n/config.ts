@@ -56,6 +56,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}} days',
     'Invalid bonus expiration days': 'Invalid bonus expiration days',
     'Insufficient bonus quota': 'Insufficient bonus quota',
+    'Cannot subtract more than current bonus quota':
+      'Cannot subtract more than current bonus quota',
     'Failed to load bonus balance details':
       'Failed to load bonus balance details',
     'Balance {{amount}}': 'Balance {{amount}}',
@@ -95,6 +97,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}}天',
     'Invalid bonus expiration days': '赠金时效参数无效',
     'Insufficient bonus quota': '有效赠金额度不足',
+    'Cannot subtract more than current bonus quota':
+      '扣减金额不能超过当前获赠额度',
     'Failed to load bonus balance details': '加载赠金明细失败',
     'Balance {{amount}}': '余额 {{amount}}',
     'Balance Statistics': '余额统计',
@@ -133,6 +137,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}} jours',
     'Invalid bonus expiration days': "Durée d'expiration du bonus invalide",
     'Insufficient bonus quota': 'Quota bonus insuffisant',
+    'Cannot subtract more than current bonus quota':
+      'Le montant à déduire ne peut pas dépasser le quota bonus actuel',
     'Failed to load bonus balance details':
       'Échec du chargement des détails du bonus',
     'Balance {{amount}}': 'Solde {{amount}}',
@@ -173,6 +179,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}} дн.',
     'Invalid bonus expiration days': 'Недопустимый срок действия бонуса',
     'Insufficient bonus quota': 'Недостаточно бонусной квоты',
+    'Cannot subtract more than current bonus quota':
+      'Сумма списания не может превышать текущую бонусную квоту',
     'Failed to load bonus balance details':
       'Не удалось загрузить детали бонусов',
     'Balance {{amount}}': 'Баланс {{amount}}',
@@ -213,6 +221,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}}日',
     'Invalid bonus expiration days': 'ボーナスの有効期間が無効です',
     'Insufficient bonus quota': 'ボーナス残高が不足しています',
+    'Cannot subtract more than current bonus quota':
+      '減算額は現在のボーナス残高を超えることはできません',
     'Failed to load bonus balance details':
       'ボーナス詳細の読み込みに失敗しました',
     'Balance {{amount}}': '残高 {{amount}}',
@@ -252,6 +262,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}} ngày',
     'Invalid bonus expiration days': 'Thời hạn thưởng không hợp lệ',
     'Insufficient bonus quota': 'Số dư thưởng không đủ',
+    'Cannot subtract more than current bonus quota':
+      'Số tiền trừ không thể vượt quá hạn mức thưởng hiện tại',
     'Failed to load bonus balance details': 'Không thể tải chi tiết thưởng',
     'Balance {{amount}}': 'Số dư {{amount}}',
     'Balance Statistics': 'Thống kê số dư',
@@ -290,6 +302,8 @@ const forkCustomTranslations = {
     '{{days}} days': '{{days}}天',
     'Invalid bonus expiration days': '贈金時效參數無效',
     'Insufficient bonus quota': '有效贈金額度不足',
+    'Cannot subtract more than current bonus quota':
+      '扣減金額不可超過目前獲贈額度',
     'Failed to load bonus balance details': '載入贈金明細失敗',
     'Balance {{amount}}': '餘額 {{amount}}',
     'Balance Statistics': '餘額統計',
