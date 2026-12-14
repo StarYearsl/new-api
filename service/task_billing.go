@@ -145,12 +145,22 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 		return model.IncreaseUserQuota(task.UserId, refundAmount, false)
 	}
 	remaining := refundAmount
+	privateDataDirty := false
+	defer func() {
+		if !privateDataDirty {
+			return
+		}
+		if updateErr := task.UpdatePrivateData(); updateErr != nil {
+			common.SysLog(common.LogText("failed to persist refunded task wallet breakdown (task=%s): %s", task.TaskID, updateErr.Error()))
+		}
+	}()
 	refundReal := min(remaining, task.PrivateData.WalletRealConsumed)
 	if refundReal > 0 {
 		if err := model.IncreaseUserQuota(task.UserId, refundReal, false); err != nil {
 			return err
 		}
 		task.PrivateData.WalletRealConsumed -= refundReal
+		privateDataDirty = true
 		remaining -= refundReal
 	}
 	if remaining > 0 && len(task.PrivateData.WalletBonusDeductions) > 0 {
@@ -159,9 +169,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 			return err
 		}
 		task.PrivateData.WalletBonusDeductions = nextDeductions
-	}
-	if updateErr := task.UpdatePrivateData(); updateErr != nil {
-		common.SysLog(common.LogText("failed to persist refunded task wallet breakdown (task=%s): %s", task.TaskID, updateErr.Error()))
+		privateDataDirty = true
 	}
 	return nil
 }

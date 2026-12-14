@@ -77,9 +77,10 @@ export function AnnouncementPopupDialog() {
 
   const [queue, setQueue] = useState<AnnouncementRecord[]>([])
   const [currentIndex, setCurrentIndex] = useState(0)
+  const announcementsEnabled = status?.announcements_enabled === true
 
   useEffect(() => {
-    if (!canShowPopup) {
+    if (!canShowPopup || !announcementsEnabled) {
       if (queue.length > 0) {
         setQueue([])
         setCurrentIndex(0)
@@ -87,8 +88,7 @@ export function AnnouncementPopupDialog() {
       return
     }
 
-    if (!status || status.announcements_enabled !== true) return
-    if (!Array.isArray(status.announcements)) return
+    if (!status || !Array.isArray(status.announcements)) return
 
     const announcements = status.announcements as AnnouncementRecord[]
     const prunedKeys = pruneSeenPopupAnnouncementKeys(
@@ -110,6 +110,7 @@ export function AnnouncementPopupDialog() {
       setCurrentIndex(0)
     }
   }, [
+    announcementsEnabled,
     canShowPopup,
     queue.length,
     seenPopupAnnouncementKeys,
@@ -120,7 +121,7 @@ export function AnnouncementPopupDialog() {
   const total = queue.length
   const safeIndex = total > 0 ? Math.min(currentIndex, total - 1) : 0
   const currentItem = total > 0 ? queue[safeIndex] : null
-  const isOpen = canShowPopup && currentItem !== null
+  const isOpen = canShowPopup && announcementsEnabled && currentItem !== null
   const isFirstPage = safeIndex === 0
   const isLastPage = total > 0 && safeIndex >= total - 1
 

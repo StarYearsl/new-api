@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
 
@@ -107,11 +107,12 @@ async function renderPopupDialog(options: RenderPopupOptions = {}) {
   })
   await router.load()
 
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return { ...rendered, client }
 }
 
 test('does not open popup when user is not logged in', async () => {
@@ -329,5 +330,35 @@ test('prunes stale popup keys, uses unsigned hashes, and migrates legacy signed 
     expect(useNotificationStore.getState().seenPopupAnnouncementKeys).toEqual([
       unsignedKey,
     ])
+  })
+})
+
+test('closes open popup dialog immediately when announcements_enabled turns false', async () => {
+  const announcements = [
+    {
+      id: 77,
+      content: 'Live popup before global disable',
+      publishDate: '2026-12-13T10:00:00Z',
+      type: 'warning',
+      popup: true,
+    },
+  ]
+
+  const { client } = await renderPopupDialog({ announcements })
+
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  expect(
+    screen.getByText('Live popup before global disable')
+  ).toBeInTheDocument()
+
+  act(() => {
+    client.setQueryData(STATUS_QUERY_KEY, {
+      announcements_enabled: false,
+      announcements,
+    })
+  })
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

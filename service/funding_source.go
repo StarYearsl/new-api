@@ -81,13 +81,14 @@ func (w *WalletFunding) refundAmount(amount int, allowExpired bool) error {
 	}
 	remainingToRefund := amount
 
-	// 1) 先退回本次消耗的真实余额
+	// 1) 先退回本次消耗的真实余额，并立即同步 consumed，防止后续退赠金失败时状态失步
 	refundReal := min(remainingToRefund, w.realConsumed)
 	if refundReal > 0 {
 		if err := model.IncreaseUserQuota(w.userId, refundReal, false); err != nil {
 			return err
 		}
 		w.realConsumed -= refundReal
+		w.consumed = max(w.consumed-refundReal, 0)
 		remainingToRefund -= refundReal
 	}
 
@@ -98,6 +99,7 @@ func (w *WalletFunding) refundAmount(amount int, allowExpired bool) error {
 			return err
 		}
 		w.bonusDeductions = nextDeductions
+		w.consumed = max(w.consumed-remainingToRefund, 0)
 		return nil
 	}
 
@@ -113,11 +115,7 @@ func (w *WalletFunding) RollbackReserve(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	if err := w.refundAmount(amount, true); err != nil {
-		return err
-	}
-	w.consumed = max(w.consumed-amount, 0)
-	return nil
+	return w.refundAmount(amount, true)
 }
 
 func (w *WalletFunding) Settle(delta int) error {
@@ -127,11 +125,7 @@ func (w *WalletFunding) Settle(delta int) error {
 	if delta > 0 {
 		return w.ConsumeUnconditional(delta)
 	}
-	if err := w.refundAmount(-delta, false); err != nil {
-		return err
-	}
-	w.consumed = max(w.consumed+delta, 0)
-	return nil
+	return w.refundAmount(-delta, false)
 }
 
 func (w *WalletFunding) Refund() error {
@@ -141,11 +135,7 @@ func (w *WalletFunding) Refund() error {
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
 	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
 	toRefund := w.consumed
-	if err := w.refundAmount(toRefund, false); err != nil {
-		return err
-	}
-	w.consumed = 0
-	return nil
+	return w.refundAmount(toRefund, false)
 }
 
 // SnapshotDeductions 返回当前会话已扣减的真实余额与赠金批次快照。

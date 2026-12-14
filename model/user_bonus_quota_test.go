@@ -253,6 +253,21 @@ func TestGetUserBalanceStatsSkipsNegativeAndDeletedUsers(t *testing.T) {
 	assert.Equal(t, int64(350), stats.RealQuota)  // 100 + 250 (negative -80 and deleted 999 skipped)
 	assert.Equal(t, int64(100), stats.BonusQuota) // 40 + 60
 	assert.Equal(t, int64(450), stats.TotalQuota)
+
+	// Within the short TTL window, GetUserBalanceStats serves the cached result.
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", positiveUser.Id).Update("quota", 500).Error)
+	cachedStats, err := GetUserBalanceStats()
+	require.NoError(t, err)
+	assert.Equal(t, int64(350), cachedStats.RealQuota)
+
+	// Once TTL expires, GetUserBalanceStats recomputes fresh totals.
+	userBalanceStatsMu.Lock()
+	userBalanceStatsCache.expiresAt = time.Now().Add(-time.Second)
+	userBalanceStatsMu.Unlock()
+	freshStats, err := GetUserBalanceStats()
+	require.NoError(t, err)
+	assert.Equal(t, int64(750), freshStats.RealQuota)
+	assert.Equal(t, int64(850), freshStats.TotalQuota)
 }
 
 func TestBonusQuotaSummaryRedisCacheAndInvalidation(t *testing.T) {
@@ -262,13 +277,16 @@ func TestBonusQuotaSummaryRedisCacheAndInvalidation(t *testing.T) {
 
 	cacheKey := getUserBonusSummaryCacheKey(user.Id)
 
-	// 1. User with no active bonus hydrates "0:0" into Redis.
+	// 1. User with no active bonus hydrates "0:0" with a short negative-cache TTL (<= 5s).
 	total, err := GetUserActiveBonusQuotaTotal(user.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 0, total)
 	cached, err := mr.Get(cacheKey)
 	require.NoError(t, err)
 	assert.Equal(t, "0:0", cached)
+	negTTL := mr.TTL(cacheKey)
+	assert.Greater(t, negTTL, time.Duration(0))
+	assert.LessOrEqual(t, negTTL, time.Duration(bonusSummaryNegativeCacheTTLSec)*time.Second)
 
 	// Fast-path skip: ReserveUserBonusQuota returns 0 without mutating DB when Redis says 0:0.
 	// Insert a row directly behind Redis's back to prove ReserveUserBonusQuota honors the 0:0 fast path.
@@ -280,6 +298,22 @@ func TestBonusQuotaSummaryRedisCacheAndInvalidation(t *testing.T) {
 	assert.Equal(t, 0, consumed)
 	assert.Empty(t, deductions)
 
+	// TryReserveWalletPool fallback: when real balance cannot cover the request and
+	// Redis holds stale "0:0", it bypasses cache once and uses the newly granted bonus.
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("quota", 0).Error)
+	require.NoError(t, populateUserCache(User{Id: user.Id, Username: user.Username, Role: user.Role, Status: user.Status, AuthVersion: 1, Quota: 0}))
+	require.NoError(t, mr.Set(cacheKey, "0:0"))
+	ok, bonusUsed, realUsed, poolDeductions, err := TryReserveWalletPool(user.Id, 20)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, 20, bonusUsed)
+	assert.Equal(t, 0, realUsed)
+	require.Len(t, poolDeductions, 1)
+	// Restore grant and user quota for remaining assertions.
+	require.NoError(t, DB.Model(&UserBonusQuota{}).Where("id = ?", sneakyGrant.Id).Update("remaining_quota", 50).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("quota", 100).Error)
+	require.NoError(t, populateUserCache(User{Id: user.Id, Username: user.Username, Role: user.Role, Status: user.Status, AuthVersion: 1, Quota: 100}))
+
 	// GetUserSpendableWalletQuota with fromDB=true bypasses Redis cache and refreshes it.
 	spendable, err := GetUserSpendableWalletQuota(user.Id, true)
 	require.NoError(t, err)
@@ -288,15 +322,22 @@ func TestBonusQuotaSummaryRedisCacheAndInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fmt.Sprintf("50:%d", sneakyGrant.ExpiresAt), cached)
 
-	// 2. Admin adjustment invalidates Redis cache immediately.
+	// 2. Admin adjustment writes through the fresh summary so a lagging SetNX reader cannot clobber it with stale "0:0".
 	_, err = AdjustUserBonusQuota(user.Id, 1, common.RoleRootUser, "add", 70, 1)
 	require.NoError(t, err)
-	assert.False(t, mr.Exists(cacheKey))
+	cached, err = mr.Get(cacheKey)
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("120:%d", sneakyGrant.ExpiresAt), cached)
+
+	// Simulate a lagging cache-miss reader trying to write stale "0:0" via SetNX.
+	cacheSetUserBonusSummary(user.Id, bonusQuotaSummary{total: 0, earliestExpiresAt: 0}, true)
+	cached, err = mr.Get(cacheKey)
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("120:%d", sneakyGrant.ExpiresAt), cached)
 
 	total, err = GetUserActiveBonusQuotaTotal(user.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 120, total)
-	assert.True(t, mr.Exists(cacheKey))
 
 	// 3. ReserveUserBonusQuota consumes and invalidates Redis cache.
 	consumed, deductions, err = ReserveUserBonusQuota(user.Id, 30)

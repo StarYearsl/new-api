@@ -1810,3 +1810,110 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskRefundPartialFailurePersistsRealRefundAndAvoidsDoubleCredit(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserBonusQuota{}))
+	t.Cleanup(func() {
+		_ = model.DB.Exec("DROP TRIGGER IF EXISTS fail_bonus_refund_update").Error
+		_ = model.DB.Exec("DELETE FROM user_bonus_quotas").Error
+	})
+
+	const userID = 88
+	const initialReal = 100
+	seedUser(t, userID, initialReal)
+
+	now := common.GetTimestamp()
+	grant := &model.UserBonusQuota{
+		UserId:         userID,
+		TotalQuota:     60,
+		RemainingQuota: 0,
+		GrantedAt:      now,
+		ExpiresAt:      now + 3600,
+		DepletedAt:     now,
+	}
+	require.NoError(t, model.DB.Create(grant).Error)
+
+	task := makeTask(userID, 0, 100, 0, BillingSourceWallet, 0)
+	task.PrivateData.WalletRealConsumed = 40
+	task.PrivateData.WalletBonusDeductions = []model.BonusQuotaDeduction{
+		{GrantId: grant.Id, Amount: 60},
+	}
+	require.NoError(t, task.Insert())
+
+	// Force RefundUserBonusDeductions update to fail after IncreaseUserQuota succeeds.
+	require.NoError(t, model.DB.Exec(`
+		CREATE TRIGGER fail_bonus_refund_update
+		BEFORE UPDATE ON user_bonus_quotas
+		BEGIN
+			SELECT RAISE(ABORT, 'forced bonus refund failure');
+		END;
+	`).Error)
+
+	ok := RefundTaskQuota(context.Background(), task, "upstream failed")
+	assert.False(t, ok)
+	assert.Equal(t, initialReal+40, getUserQuota(t, userID), "real portion refunded once")
+
+	// Reload persisted task from DB to simulate a polling retry.
+	var reloaded model.Task
+	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
+	assert.Equal(t, 0, reloaded.PrivateData.WalletRealConsumed, "persisted WalletRealConsumed must reflect already-refunded real quota")
+	require.Len(t, reloaded.PrivateData.WalletBonusDeductions, 1)
+	assert.Equal(t, 60, reloaded.PrivateData.WalletBonusDeductions[0].Amount)
+
+	// Clear the transient failure and retry refund: must NOT double-credit real balance.
+	require.NoError(t, model.DB.Exec("DROP TRIGGER IF EXISTS fail_bonus_refund_update").Error)
+	ok = RefundTaskQuota(context.Background(), &reloaded, "upstream failed")
+	assert.True(t, ok)
+	assert.Equal(t, initialReal+40, getUserQuota(t, userID), "retry must not double-refund real quota")
+
+	var refreshedGrant model.UserBonusQuota
+	require.NoError(t, model.DB.First(&refreshedGrant, grant.Id).Error)
+	assert.Equal(t, 60, refreshedGrant.RemainingQuota)
+	assert.Equal(t, int64(0), refreshedGrant.DepletedAt)
+}
+
+func TestWalletFundingPartialRefundKeepsConsumedSynced(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserBonusQuota{}))
+	t.Cleanup(func() {
+		_ = model.DB.Exec("DROP TRIGGER IF EXISTS fail_wallet_funding_bonus_refund").Error
+		_ = model.DB.Exec("DELETE FROM user_bonus_quotas").Error
+	})
+
+	const userID = 89
+	seedUser(t, userID, 100)
+	now := common.GetTimestamp()
+	grant := &model.UserBonusQuota{
+		UserId:         userID,
+		TotalQuota:     60,
+		RemainingQuota: 0,
+		GrantedAt:      now,
+		ExpiresAt:      now + 3600,
+		DepletedAt:     now,
+	}
+	require.NoError(t, model.DB.Create(grant).Error)
+
+	require.NoError(t, model.DB.Exec(`
+		CREATE TRIGGER fail_wallet_funding_bonus_refund
+		BEFORE UPDATE ON user_bonus_quotas
+		BEGIN
+			SELECT RAISE(ABORT, 'forced bonus refund failure');
+		END;
+	`).Error)
+
+	funding := &WalletFunding{
+		userId:       userID,
+		consumed:     100,
+		realConsumed: 40,
+		bonusDeductions: []model.BonusQuotaDeduction{
+			{GrantId: grant.Id, Amount: 60},
+		},
+	}
+
+	err := funding.Refund()
+	require.Error(t, err)
+	assert.Equal(t, 0, funding.realConsumed)
+	assert.Equal(t, 60, funding.consumed, "consumed must stay equal to remaining unrefunded bonus deductions")
+	assert.Equal(t, 140, getUserQuota(t, userID))
+}
