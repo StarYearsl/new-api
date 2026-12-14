@@ -551,3 +551,38 @@ func DeleteStaleUserBonusQuotas(now int64) (int64, error) {
 	}
 	return res.RowsAffected, res.Error
 }
+
+type UserBalanceStats struct {
+	RealQuota  int64 `json:"real_quota"`
+	BonusQuota int64 `json:"bonus_quota"`
+	TotalQuota int64 `json:"total_quota"`
+}
+
+// GetUserBalanceStats aggregates site-wide positive real balances and active
+// unexpired bonus balances across all non-deleted users, skipping negative
+// real balances so they do not reduce the site total.
+func GetUserBalanceStats() (*UserBalanceStats, error) {
+	var realQuota int64
+	if err := DB.Model(&User{}).
+		Where("quota > 0").
+		Select("COALESCE(SUM(quota), 0)").
+		Scan(&realQuota).Error; err != nil {
+		return nil, err
+	}
+
+	var bonusQuota int64
+	err := DB.Table("user_bonus_quotas").
+		Joins("INNER JOIN users ON users.id = user_bonus_quotas.user_id AND users.deleted_at IS NULL").
+		Where("user_bonus_quotas.expires_at > ? AND user_bonus_quotas.remaining_quota > 0", common.GetTimestamp()).
+		Select("COALESCE(SUM(user_bonus_quotas.remaining_quota), 0)").
+		Scan(&bonusQuota).Error
+	if err != nil && !isMissingBonusQuotaTableError(err) {
+		return nil, err
+	}
+
+	return &UserBalanceStats{
+		RealQuota:  realQuota,
+		BonusQuota: bonusQuota,
+		TotalQuota: realQuota + bonusQuota,
+	}, nil
+}

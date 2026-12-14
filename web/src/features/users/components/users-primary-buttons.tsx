@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus } from 'lucide-react'
+import { Plus, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -34,8 +34,17 @@ export function UsersPrimaryButtons() {
 
   return (
     <div className='flex gap-2'>
-      <Button size='sm' onClick={handleCreate}>
-        <Plus className='h-4 w-4' />
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        onClick={() => setOpen('balance-stats')}
+      >
+        <Wallet className='h-4 w-4' aria-hidden='true' />
+        {t('Balance Statistics')}
+      </Button>
+      <Button type='button' size='sm' onClick={handleCreate}>
+        <Plus className='h-4 w-4' aria-hidden='true' />
         {t('Add User')}
       </Button>
     </div>

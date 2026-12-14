@@ -241,12 +241,15 @@ export function PublicHeader(props: PublicHeaderProps) {
             <div className='hidden min-w-0 items-center gap-0.5 lg:flex'>
               {links.map((link) => {
                 const isActive = pathname === link.href
+                const linkKey = link.id ?? `${link.title}:${link.href}`
+                const label =
+                  link.id === 'wallet-balance' ? link.title : t(link.title)
                 if (link.external) {
                   return (
                     <a
-                      key={`${link.title}:${link.href}`}
+                      key={linkKey}
                       href={link.href}
-                      title={t(link.title)}
+                      title={label}
                       target='_blank'
                       rel='noopener noreferrer'
                       aria-disabled={link.disabled}
@@ -257,15 +260,15 @@ export function PublicHeader(props: PublicHeaderProps) {
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
                     >
-                      {t(link.title)}
+                      {label}
                     </a>
                   )
                 }
                 return (
                   <Link
-                    key={`${link.title}:${link.href}`}
+                    key={linkKey}
                     to={link.href}
-                    title={t(link.title)}
+                    title={label}
                     disabled={link.disabled}
                     onClick={(event) => handleNavLinkClick(event, link)}
                     className={cn(
@@ -273,10 +276,12 @@ export function PublicHeader(props: PublicHeaderProps) {
                       isActive
                         ? 'text-foreground'
                         : 'text-muted-foreground hover:text-foreground',
+                      link.id === 'wallet-balance' &&
+                        'shrink-0 whitespace-nowrap tabular-nums',
                       link.disabled && 'pointer-events-none opacity-50'
                     )}
                   >
-                    {t(link.title)}
+                    {label}
                   </Link>
                 )
               })}
@@ -363,12 +368,16 @@ export function PublicHeader(props: PublicHeaderProps) {
           <nav className='flex flex-col gap-1'>
             {links.map((link, i) => {
               const isActive = pathname === link.href
+              const linkKey = link.id ?? `${link.title}:${link.href}`
+              const label =
+                link.id === 'wallet-balance' ? link.title : t(link.title)
               const linkClassName = cn(
                 'flex items-center gap-3 py-3 text-base font-medium tracking-tight transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
                 mobileOpen
                   ? 'translate-y-0 opacity-100'
                   : 'translate-y-4 opacity-0',
                 isActive ? 'text-foreground' : 'text-muted-foreground',
+                link.id === 'wallet-balance' && 'tabular-nums',
                 link.disabled && 'pointer-events-none opacity-50'
               )
               const transitionStyle = {
@@ -377,7 +386,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               if (link.external) {
                 return (
                   <a
-                    key={`${link.title}:${link.href}`}
+                    key={linkKey}
                     href={link.href}
                     target='_blank'
                     rel='noopener noreferrer'
@@ -387,20 +396,20 @@ export function PublicHeader(props: PublicHeaderProps) {
                     className={linkClassName}
                     style={transitionStyle}
                   >
-                    {t(link.title)}
+                    {label}
                   </a>
                 )
               }
               return (
                 <Link
-                  key={`${link.title}:${link.href}`}
+                  key={linkKey}
                   to={link.href}
                   disabled={link.disabled}
                   onClick={(event) => handleNavLinkClick(event, link, true)}
                   className={linkClassName}
                   style={transitionStyle}
                 >
-                  {t(link.title)}
+                  {label}
                 </Link>
               )
             })}

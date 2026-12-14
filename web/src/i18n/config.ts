@@ -58,6 +58,16 @@ const forkCustomTranslations = {
     'Insufficient bonus quota': 'Insufficient bonus quota',
     'Failed to load bonus balance details':
       'Failed to load bonus balance details',
+    'Balance {{amount}}': 'Balance {{amount}}',
+    'Balance Statistics': 'Balance Statistics',
+    'Site-wide Balance': 'Site-wide Balance',
+    'Site-wide Bonus Balance': 'Bonus Balance',
+    'Combined Available Balance': 'Combined Available Balance',
+    'Negative user balances are excluded from the total':
+      'Negative user balances are excluded from the total',
+    'Active unexpired bonus quota across all users':
+      'Active unexpired bonus quota across all users',
+    'Failed to load balance statistics': 'Failed to load balance statistics',
   },
   zhCN: {
     'Announcement #{{index}} has an invalid popup value':
@@ -86,6 +96,16 @@ const forkCustomTranslations = {
     'Invalid bonus expiration days': '赠金时效参数无效',
     'Insufficient bonus quota': '有效赠金额度不足',
     'Failed to load bonus balance details': '加载赠金明细失败',
+    'Balance {{amount}}': '余额 {{amount}}',
+    'Balance Statistics': '余额统计',
+    'Site-wide Balance': '全站余额',
+    'Site-wide Bonus Balance': '赠送余额',
+    'Combined Available Balance': '合计可用余额',
+    'Negative user balances are excluded from the total':
+      '统计时已跳过负余额用户，不扣减总额',
+    'Active unexpired bonus quota across all users':
+      '全站用户当前有效未过期的赠送余额',
+    'Failed to load balance statistics': '加载余额统计失败',
   },
   fr: {
     'Announcement #{{index}} has an invalid popup value':
@@ -115,6 +135,17 @@ const forkCustomTranslations = {
     'Insufficient bonus quota': 'Quota bonus insuffisant',
     'Failed to load bonus balance details':
       'Échec du chargement des détails du bonus',
+    'Balance {{amount}}': 'Solde {{amount}}',
+    'Balance Statistics': 'Statistiques de solde',
+    'Site-wide Balance': 'Solde total du site',
+    'Site-wide Bonus Balance': 'Solde bonus',
+    'Combined Available Balance': 'Solde disponible cumulé',
+    'Negative user balances are excluded from the total':
+      'Les soldes négatifs sont exclus du total',
+    'Active unexpired bonus quota across all users':
+      'Solde bonus actif non expiré de tous les utilisateurs',
+    'Failed to load balance statistics':
+      'Échec du chargement des statistiques de solde',
   },
   ru: {
     'Announcement #{{index}} has an invalid popup value':
@@ -144,6 +175,17 @@ const forkCustomTranslations = {
     'Insufficient bonus quota': 'Недостаточно бонусной квоты',
     'Failed to load bonus balance details':
       'Не удалось загрузить детали бонусов',
+    'Balance {{amount}}': 'Баланс {{amount}}',
+    'Balance Statistics': 'Статистика баланса',
+    'Site-wide Balance': 'Баланс сайта',
+    'Site-wide Bonus Balance': 'Бонусный баланс',
+    'Combined Available Balance': 'Общий доступный баланс',
+    'Negative user balances are excluded from the total':
+      'Отрицательные балансы пользователей не вычитаются из суммы',
+    'Active unexpired bonus quota across all users':
+      'Активный неистёкший бонусный баланс всех пользователей',
+    'Failed to load balance statistics':
+      'Не удалось загрузить статистику баланса',
   },
   ja: {
     'Announcement #{{index}} has an invalid popup value':
@@ -173,6 +215,16 @@ const forkCustomTranslations = {
     'Insufficient bonus quota': 'ボーナス残高が不足しています',
     'Failed to load bonus balance details':
       'ボーナス詳細の読み込みに失敗しました',
+    'Balance {{amount}}': '残高 {{amount}}',
+    'Balance Statistics': '残高統計',
+    'Site-wide Balance': 'サイト全体残高',
+    'Site-wide Bonus Balance': '付与残高',
+    'Combined Available Balance': '合計利用可能残高',
+    'Negative user balances are excluded from the total':
+      'マイナス残高のユーザーは集計から除外されます',
+    'Active unexpired bonus quota across all users':
+      '全ユーザーの有効期限内の付与残高合計',
+    'Failed to load balance statistics': '残高統計の読み込みに失敗しました',
   },
   vi: {
     'Announcement #{{index}} has an invalid popup value':
@@ -201,6 +253,16 @@ const forkCustomTranslations = {
     'Invalid bonus expiration days': 'Thời hạn thưởng không hợp lệ',
     'Insufficient bonus quota': 'Số dư thưởng không đủ',
     'Failed to load bonus balance details': 'Không thể tải chi tiết thưởng',
+    'Balance {{amount}}': 'Số dư {{amount}}',
+    'Balance Statistics': 'Thống kê số dư',
+    'Site-wide Balance': 'Tổng số dư hệ thống',
+    'Site-wide Bonus Balance': 'Số dư tặng',
+    'Combined Available Balance': 'Tổng số dư khả dụng',
+    'Negative user balances are excluded from the total':
+      'Số dư âm của người dùng được bỏ qua khi cộng tổng',
+    'Active unexpired bonus quota across all users':
+      'Tổng số dư tặng còn hiệu lực của tất cả người dùng',
+    'Failed to load balance statistics': 'Không thể tải thống kê số dư',
   },
   zhTW: {
     'Announcement #{{index}} has an invalid popup value':
@@ -229,6 +291,16 @@ const forkCustomTranslations = {
     'Invalid bonus expiration days': '贈金時效參數無效',
     'Insufficient bonus quota': '有效贈金額度不足',
     'Failed to load bonus balance details': '載入贈金明細失敗',
+    'Balance {{amount}}': '餘額 {{amount}}',
+    'Balance Statistics': '餘額統計',
+    'Site-wide Balance': '全站餘額',
+    'Site-wide Bonus Balance': '贈送餘額',
+    'Combined Available Balance': '合計可用餘額',
+    'Negative user balances are excluded from the total':
+      '統計時已跳過負餘額使用者，不扣減總額',
+    'Active unexpired bonus quota across all users':
+      '全站使用者目前有效未過期的贈送餘額',
+    'Failed to load balance statistics': '載入餘額統計失敗',
   },
 } as const
 

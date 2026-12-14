@@ -45,6 +45,17 @@
   - 在 Master 节点定时清理任务（`service/auth_cleanup.go`）中接入过期/耗尽赠金记录自动物理清理（保留 24 小时宽限期以便在途任务对账），避免长期占用存储空间。
   - 涉及文件：`model/user_bonus_quota.go`、`model/user_bonus_quota_test.go`、`model/main.go`、`model/user.go`、`model/task.go`、`model/quota_reminder.go`、`service/funding_source.go`、`service/billing_session.go`、`service/quota.go`、`service/task_billing.go`、`service/auth_cleanup.go`、`controller/relay.go`、`web/src/i18n/config.ts`。
 
+### 3. 顶部导航实时余额展示与管理员全站余额统计
+
+- **顶部导航「余额 xx」实时展示**
+  - 新增 `useWalletBalance` Hook（复用 `GET /api/user/self` 与钱包页同源），在顶部导航栏（控制台 `AppHeader` 与公共页 `PublicHeader`）新增「余额 xx」入口，实时展示 **当前真实余额 + 当前有效获赠额度** 的总和，点击可直达 `/wallet` 钱包页。
+  - 仅用户登录后展示（未登录完全隐藏且不发起接口请求），并支持窗口聚焦、定时轮询及钱包页充值/兑换/划转/管理员调额后的即时缓存联动。
+  - 涉及文件：`web/src/hooks/use-wallet-balance.ts`、`web/src/hooks/use-top-nav-links.ts`、`web/src/stores/auth-store.ts`、`web/src/components/layout/types.ts`、`web/src/components/layout/components/top-nav.tsx`、`web/src/components/layout/components/public-header.tsx`、`web/src/features/wallet/index.tsx`、`web/src/features/users/components/users-mutate-drawer.tsx`、`web/src/hooks/__tests__/use-top-nav-links-balance.test.tsx`。
+- **管理员用户界面「余额统计」按钮与弹窗**
+  - 后端新增管理员接口 `GET /api/user/balance_stats`（`AdminAuth` + PAT 作用域 `user:read`），汇总所有未软删除用户的正真实余额（**跳过负余额，不扣减全站总额**）以及当前有效未过期的赠送余额总和。
+  - 管理员用户管理页面操作区新增「余额统计」按钮，弹窗实时展示精确的 **全站余额**、**赠送余额** 及底部 **合计可用余额**，支持手动刷新与失败重试。
+  - 涉及文件：`model/user_bonus_quota.go`、`model/user_bonus_quota_test.go`、`controller/user.go`、`router/api-router.go`、`middleware/access_token_routes.go`、`web/src/features/users/types.ts`、`web/src/features/users/api.ts`、`web/src/features/users/index.tsx`、`web/src/features/users/components/users-primary-buttons.tsx`、`web/src/features/users/components/dialogs/user-balance-stats-dialog.tsx`、`web/src/features/users/components/dialogs/__tests__/user-balance-stats-dialog.test.tsx`、`web/src/i18n/config.ts`。
+
 ---
 
 ## 原项目与许可协议

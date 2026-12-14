@@ -188,3 +188,67 @@ func TestDeleteStaleUserBonusQuotas(t *testing.T) {
 	require.NoError(t, DB.Model(&UserBonusQuota{}).Count(&count).Error)
 	assert.Equal(t, int64(2), count)
 }
+
+func TestGetUserBalanceStatsSkipsNegativeAndDeletedUsers(t *testing.T) {
+	positiveUser := setupBonusQuotaTestDB(t) // Quota: 100
+	now := common.GetTimestamp()
+
+	secondPositive := &User{
+		Username: "positive_two",
+		Password: "hashedpassword",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusDisabled, // Disabled but not deleted: still included
+		Quota:    250,
+		AffCode:  "POS2",
+	}
+	negativeUser := &User{
+		Username: "negative_user",
+		Password: "hashedpassword",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Quota:    -80, // Must be skipped, not subtracted
+		AffCode:  "NEGA",
+	}
+	zeroUser := &User{
+		Username: "zero_user",
+		Password: "hashedpassword",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Quota:    0,
+		AffCode:  "ZERO",
+	}
+	deletedUser := &User{
+		Username: "deleted_user",
+		Password: "hashedpassword",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Quota:    999, // Soft-deleted: excluded from both real and bonus totals
+		AffCode:  "DELU",
+	}
+	for _, u := range []*User{secondPositive, negativeUser, zeroUser, deletedUser} {
+		require.NoError(t, DB.Create(u).Error)
+	}
+	require.NoError(t, DB.Delete(deletedUser).Error)
+
+	grants := []*UserBonusQuota{
+		// Active bonus on positive user -> counted (40)
+		{UserId: positiveUser.Id, TotalQuota: 50, RemainingQuota: 40, GrantedAt: now, ExpiresAt: now + 3600},
+		// Active bonus on negative user -> counted (60)
+		{UserId: negativeUser.Id, TotalQuota: 60, RemainingQuota: 60, GrantedAt: now, ExpiresAt: now + 7200},
+		// Expired bonus -> skipped
+		{UserId: positiveUser.Id, TotalQuota: 100, RemainingQuota: 100, GrantedAt: now - 7200, ExpiresAt: now - 10},
+		// Depleted bonus -> skipped
+		{UserId: secondPositive.Id, TotalQuota: 50, RemainingQuota: 0, GrantedAt: now, ExpiresAt: now + 3600, DepletedAt: now},
+		// Active bonus on soft-deleted user -> skipped
+		{UserId: deletedUser.Id, TotalQuota: 300, RemainingQuota: 300, GrantedAt: now, ExpiresAt: now + 3600},
+	}
+	for _, g := range grants {
+		require.NoError(t, DB.Create(g).Error)
+	}
+
+	stats, err := GetUserBalanceStats()
+	require.NoError(t, err)
+	assert.Equal(t, int64(350), stats.RealQuota)  // 100 + 250 (negative -80 and deleted 999 skipped)
+	assert.Equal(t, int64(100), stats.BonusQuota) // 40 + 60
+	assert.Equal(t, int64(450), stats.TotalQuota)
+}

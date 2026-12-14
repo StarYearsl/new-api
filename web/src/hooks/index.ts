@@ -21,6 +21,7 @@ export { useSystemConfig } from './use-system-config'
 
 // Navigation
 export { useTopNavLinks } from './use-top-nav-links'
+export { useWalletBalance } from './use-wallet-balance'
 
 // Notifications
 export { useNotifications } from './use-notifications'

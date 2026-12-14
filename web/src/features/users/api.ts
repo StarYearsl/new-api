@@ -25,6 +25,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   User,
+  UserBalanceStats,
   GetUsersParams,
   GetUsersResponse,
   SearchUsersParams,
@@ -92,6 +93,18 @@ export async function searchUsers(
   if (sort_by) queryParams.set('sort_by', sort_by)
   if (sort_order) queryParams.set('sort_order', sort_order)
   const res = await api.get(`/api/user/search?${queryParams.toString()}`)
+  return res.data
+}
+
+export const USER_BALANCE_STATS_QUERY_KEY = ['users', 'balance-stats'] as const
+
+/**
+ * Get site-wide user balance statistics (skipping negative real balances)
+ */
+export async function getUserBalanceStats(): Promise<
+  ApiResponse<UserBalanceStats>
+> {
+  const res = await api.get('/api/user/balance_stats')
   return res.data
 }
 

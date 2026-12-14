@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -65,6 +65,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { SELF_WALLET_BALANCE_QUERY_KEY } from '@/hooks/use-wallet-balance'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -83,6 +84,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  USER_BALANCE_STATS_QUERY_KEY,
   createUser,
   updateUser,
   getUser,
@@ -113,6 +115,7 @@ export function UsersMutateDrawer({
   currentRow,
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const isUpdate = !!currentRow
   const { triggerRefresh, requestVerification } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -273,6 +276,12 @@ export function UsersMutateDrawer({
         setCurrentBonusQuota(result.data.bonus_quota ?? 0)
         form.reset(transformUserToFormDefaults(result.data))
       }
+      void queryClient.invalidateQueries({
+        queryKey: SELF_WALLET_BALANCE_QUERY_KEY,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: USER_BALANCE_STATS_QUERY_KEY,
+      })
       triggerRefresh()
     } catch (error) {
       handleServerError(error, t('Failed to load'))

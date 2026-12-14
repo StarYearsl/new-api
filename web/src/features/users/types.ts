@@ -150,8 +150,14 @@ export interface ManageUserQuotaPayload {
   expire_days?: BonusExpireDays
 }
 
+export interface UserBalanceStats {
+  real_quota: number
+  bonus_quota: number
+  total_quota: number
+}
+
 // ============================================================================
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType = 'create' | 'update' | 'delete' | 'balance-stats'

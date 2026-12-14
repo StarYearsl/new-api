@@ -20,10 +20,13 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
+import { useWalletBalance } from '@/hooks/use-wallet-balance'
+import { formatQuota } from '@/lib/format'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type TopNavLink = {
+  id?: string
   title: string
   href: string
   disabled?: boolean
@@ -47,6 +50,7 @@ export function useTopNavLinks(): TopNavLink[] {
   const { t } = useTranslation()
   const { status } = useStatus()
   const { auth } = useAuthStore()
+  const { totalQuota } = useWalletBalance()
 
   // Parse HeaderNavModules
   const modules = useMemo(() => {
@@ -98,6 +102,17 @@ export function useTopNavLinks(): TopNavLink[] {
   // About
   if (modules?.about !== false) {
     links.push({ title: t('About'), href: '/about' })
+  }
+
+  // Wallet combined balance (real + active bonus), shown only after login
+  if (isAuthed) {
+    links.push({
+      id: 'wallet-balance',
+      title: t('Balance {{amount}}', {
+        amount: formatQuota(totalQuota),
+      }),
+      href: '/wallet',
+    })
   }
 
   return links

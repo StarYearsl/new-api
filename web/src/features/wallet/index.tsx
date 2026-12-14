@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -23,6 +24,10 @@ import { toast } from 'sonner'
 import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import {
+  getSelfWalletBalanceQueryKey,
+  toSelfWalletBalance,
+} from '@/hooks/use-wallet-balance'
 import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -66,6 +71,7 @@ interface WalletProps {
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
   const [topupAmount, setTopupAmount] = useState(0)
@@ -123,7 +129,14 @@ export function Wallet(props: WalletProps) {
       setUserLoading(true)
       const response = await getSelf()
       if (response.success && response.data) {
-        setUser(response.data as UserWalletData)
+        const walletUser = response.data as UserWalletData
+        setUser(walletUser)
+        if (walletUser.id) {
+          queryClient.setQueryData(
+            getSelfWalletBalanceQueryKey(walletUser.id),
+            toSelfWalletBalance(walletUser.quota, walletUser.bonus_quota)
+          )
+        }
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -131,7 +144,7 @@ export function Wallet(props: WalletProps) {
     } finally {
       setUserLoading(false)
     }
-  }, [])
+  }, [queryClient])
 
   useEffect(() => {
     fetchUser()
@@ -301,6 +314,12 @@ export function Wallet(props: WalletProps) {
       const grants = Array.isArray(response.data) ? response.data : []
       if (grants.length === 0) {
         setUser((prev) => (prev ? { ...prev, bonus_quota: 0 } : prev))
+        if (user?.id) {
+          queryClient.setQueryData(
+            getSelfWalletBalanceQueryKey(user.id),
+            toSelfWalletBalance(user.quota, 0)
+          )
+        }
         toast.error(t('No bonus balance available'))
         return
       }
@@ -309,6 +328,12 @@ export function Wallet(props: WalletProps) {
         0
       )
       setUser((prev) => (prev ? { ...prev, bonus_quota: activeTotal } : prev))
+      if (user?.id) {
+        queryClient.setQueryData(
+          getSelfWalletBalanceQueryKey(user.id),
+          toSelfWalletBalance(user.quota, activeTotal)
+        )
+      }
       setBonusGrants(grants)
       setBonusDialogOpen(true)
     } catch (error) {
@@ -316,7 +341,7 @@ export function Wallet(props: WalletProps) {
     } finally {
       setBonusDetailsLoading(false)
     }
-  }, [t])
+  }, [queryClient, t, user])
 
   return (
     <>
