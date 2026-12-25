@@ -653,6 +653,7 @@ export function aggregateChannelsByTag(
         status: undefined as unknown as number,
         group: '',
         used_quota: 0,
+        today_used_quota: 0,
         response_time: 0,
         priority: -1 as unknown as number | null,
         weight: -1 as unknown as number | null,
@@ -676,8 +677,13 @@ export function aggregateChannelsByTag(
     tagRow.children.push(channel)
     const childCount = tagRow.children.length
 
-    // Aggregate used_quota (sum)
+    // Never present a partial daily total when log statistics are unavailable.
     tagRow.used_quota += channel.used_quota
+    if (tagRow.today_used_quota != null && channel.today_used_quota != null) {
+      tagRow.today_used_quota += channel.today_used_quota
+    } else {
+      tagRow.today_used_quota = undefined
+    }
 
     // Aggregate response_time (average)
     tagRow.response_time =

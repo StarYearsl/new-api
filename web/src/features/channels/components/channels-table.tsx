@@ -49,6 +49,7 @@ import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { hasPermission } from '@/lib/admin-permissions'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { dateToUnixTimestamp, getEndOfDay, getStartOfDay } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -231,10 +232,25 @@ export function ChannelsTable() {
     [groupsData]
   )
 
+  // Use the same local calendar day as the usage log filters, even if the
+  // console stays open overnight. The next midnight may be 23 or 25 hours away.
+  const [todayStart, setTodayStart] = useState(() =>
+    dateToUnixTimestamp(getStartOfDay())
+  )
+  useEffect(() => {
+    const midnight = getEndOfDay(new Date(todayStart * 1000)).getTime() + 1
+    const timer = window.setTimeout(
+      () => setTodayStart(dateToUnixTimestamp(getStartOfDay())),
+      midnight - Date.now()
+    )
+    return () => window.clearTimeout(timer)
+  }, [todayStart])
+
   // Fetch channels data
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: channelsQueryKeys.list({
+      today_start: todayStart,
       keyword: globalFilter,
       model: modelFilter,
       group:
@@ -259,6 +275,7 @@ export function ChannelsTable() {
       if (shouldSearch) {
         return requireServerSuccess(
           await searchChannels({
+            today_start: todayStart,
             keyword: globalFilter,
             model: modelFilter,
             group:
@@ -283,6 +300,7 @@ export function ChannelsTable() {
       } else {
         return requireServerSuccess(
           await getChannels({
+            today_start: todayStart,
             group:
               groupFilter.length > 0 && !groupFilter.includes('all')
                 ? groupFilter[0]
@@ -335,9 +353,9 @@ export function ChannelsTable() {
     !enableTagMode &&
     hasPermission(user, 'channel', 'write')
   const reorderActive = reorderEnabled && canReorder
-  useEffect(() => {
-    if (!canReorder) setReorderEnabled(false)
-  }, [canReorder])
+  if (reorderEnabled && !canReorder) {
+    setReorderEnabled(false)
+  }
   const reorderScope = JSON.stringify([
     viewMode,
     reorderActive,
@@ -366,6 +384,7 @@ export function ChannelsTable() {
     cancel: priorityOrder.cancel,
     previewStore: priorityOrder.previewStore,
   })
+  const { root, rootEvents } = drag
   let dragReason: 'sort' | 'tag' | 'permission' | 'busy' | null = null
   if (sortField !== 'priority') dragReason = 'sort'
   else if (enableTagMode) dragReason = 'tag'
@@ -518,10 +537,10 @@ export function ChannelsTable() {
         channels={channels}
       />
       <div
-        ref={drag.root}
+        ref={root}
         role='region'
         aria-label={t('Channels')}
-        {...drag.rootEvents}
+        {...rootEvents}
         className='relative h-full min-h-0 data-[priority-dragging=true]:select-none data-[priority-dragging=true]:[&_[data-sortable-id]]:pointer-events-none'
       >
         <DataTablePage

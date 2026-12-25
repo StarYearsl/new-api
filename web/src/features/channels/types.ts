@@ -83,6 +83,7 @@ export const channelSchema = z.object({
   models: z.string().default(''),
   group: z.string().default('default'),
   used_quota: z.number().default(0),
+  today_used_quota: z.number().optional(),
   model_mapping: z.string().nullish(),
   status_code_mapping: z.string().nullish(),
   priority: z.number().nullish(),
@@ -319,6 +320,7 @@ export type ChannelSortBy =
 export type ChannelSortOrder = 'asc' | 'desc'
 
 export interface GetChannelsParams {
+  today_start?: number
   p?: number
   page_size?: number
   status?: string // 'enabled', 'disabled', or empty for all
@@ -331,6 +333,7 @@ export interface GetChannelsParams {
 }
 
 export interface SearchChannelsParams {
+  today_start?: number
   keyword?: string
   group?: string
   model?: string

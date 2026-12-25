@@ -71,6 +71,7 @@ function ChannelCardComponent({
   const actionsCell = renderCell('actions')
   const priorityCell = renderCell('priority')
   const weightCell = renderCell('weight')
+  const todayCell = renderCell('today_used_quota')
   const balanceCell = renderCell('balance')
   const responseCell = renderCell('response_time')
   const testCell = renderCell('test_time')
@@ -106,8 +107,6 @@ function ChannelCardComponent({
           </div>
         </div>
 
-        {/* Both rows share their columns: identity/balance on the left,
-          priority/response and weight/last tested on the right. */}
         <StatusBadgeTypeContext.Provider value='text'>
           <div className='grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-3'>
             <div className='min-w-0 overflow-hidden text-sm'>
@@ -129,8 +128,14 @@ function ChannelCardComponent({
               <span className={labelClass}>{t('Weight')}</span>
               {weightCell}
             </div>
-            <dl className='col-span-3 grid grid-cols-subgrid gap-y-1'>
-              <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+            <dl className='col-span-3 flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-2'>
+              <div className='flex min-w-0 flex-col gap-1'>
+                <dt className={labelClass}>{t('Used today')}</dt>
+                <dd className='min-w-0 text-sm tabular-nums [&_[data-slot=status-badge]]:!ml-0'>
+                  {todayCell}
+                </dd>
+              </div>
+              <div className='flex min-w-0 flex-col gap-1'>
                 <dt className={labelClass}>{t('Used / Remaining')}</dt>
                 <dd className='min-w-0 text-sm tabular-nums [&_[data-slot=status-badge]]:!ml-0 [&>div]:ml-0 [&>div]:flex-wrap [&>div]:gap-x-3'>
                   {balanceCell ?? (
@@ -138,7 +143,7 @@ function ChannelCardComponent({
                   )}
                 </dd>
               </div>
-              <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+              <div className='flex min-w-0 flex-col gap-1'>
                 <dt className={labelClass}>{t('Response')}</dt>
                 <dd className='min-w-0 text-sm tabular-nums [&_[data-slot=status-badge]]:!ml-0'>
                   {responseCell ?? (
@@ -146,7 +151,7 @@ function ChannelCardComponent({
                   )}
                 </dd>
               </div>
-              <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+              <div className='flex min-w-0 flex-col gap-1'>
                 <dt className={labelClass}>{t('Last Tested')}</dt>
                 <dd className='min-w-0 text-sm [&_[data-slot=status-badge]]:!ml-0'>
                   {testCell ?? <span className='text-muted-foreground'>-</span>}

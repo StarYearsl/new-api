@@ -700,6 +700,27 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
+// SumChannelUsedQuota follows the consumption filter used by the usage log totals.
+func SumChannelUsedQuota(ctx context.Context, channelIDs []int, start, end int64) (map[int]int64, error) {
+	var rows []struct {
+		ChannelID int
+		UsedQuota int64
+	}
+	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Select("channel_id, SUM(quota) AS used_quota").
+		Where("type = ? AND created_at >= ? AND created_at <= ?", LogTypeConsume, start, end).
+		Where("channel_id IN ?", channelIDs).
+		Group("channel_id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	quotas := make(map[int]int64, len(rows))
+	for _, row := range rows {
+		quotas[row.ChannelID] = row.UsedQuota
+	}
+	return quotas, nil
+}
+
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	logs, err := applyExplicitLogTextFilter(LOG_DB, "logs.username", username)
 	if err != nil {

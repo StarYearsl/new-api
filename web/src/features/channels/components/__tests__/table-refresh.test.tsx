@@ -24,13 +24,21 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatQuotaWithCurrency } from '@/lib/currency'
 
 import type { Channel } from '../../types'
 import { ChannelsProvider } from '../channels-provider'
@@ -59,7 +67,8 @@ function channel(name: string): Channel {
     balance_updated_time: 0,
     models: 'gpt-4o',
     group: 'vip',
-    used_quota: 0,
+    used_quota: 4500000,
+    today_used_quota: 625000,
     other_info: '',
     remark: '',
     max_input_tokens: 0,
@@ -78,21 +87,27 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   localStorage.clear()
   clients.splice(0).forEach((client) => client.clear())
+  vi.useRealTimers()
   vi.restoreAllMocks()
+  await i18n.changeLanguage('en')
 })
 
-async function renderChannelsPage(searchGate: () => Promise<void>) {
+async function renderChannelsPage(
+  searchGate: () => Promise<void>,
+  items: Channel[] = [channel('prod')],
+  initialEntry = '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o'
+) {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/channel/search') {
+    if (url === '/api/channel/search' || url === '/api/channel') {
       await searchGate()
       return {
         data: {
           success: true,
-          data: { items: [channel('prod')], total: 1, type_counts: {} },
+          data: { items, total: items.length, type_counts: {} },
         },
       }
     }
@@ -113,8 +128,6 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
       </ChannelsProvider>
     ),
   })
-  const initialEntry =
-    '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o'
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([channelsRoute])]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
@@ -127,13 +140,106 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
       </QueryClientProvider>
     </I18nextProvider>
   )
-  expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
   return get
 }
+
+it('shows daily usage alongside the cumulative balance in cards and tables and masks both on Hide', async () => {
+  const user = userEvent.setup()
+  const get = await renderChannelsPage(() => Promise.resolve())
+  const label = await screen.findByText('Used today')
+  expect(label.closest('dl')).toHaveClass('flex-wrap')
+  expect(screen.getByText('1.25')).toBeVisible()
+  expect(screen.getByText('9')).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/channel/search', {
+    params: expect.objectContaining({
+      today_start: new Date().setHours(0, 0, 0, 0) / 1000,
+    }),
+  })
+
+  await user.click(screen.getByRole('button', { name: 'Table view' }))
+  const table = within(await screen.findByRole('table'))
+  expect(table.getByText('Used today')).toBeVisible()
+  expect(table.getByText('Used / Remaining')).toBeVisible()
+  expect(table.getByText('$1.25')).toBeVisible()
+  expect(table.getByText('$9')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(table.queryByText('$1.25')).not.toBeInTheDocument()
+  expect(table.queryByText('$9')).not.toBeInTheDocument()
+  expect(table.queryByTitle('$1.25')).not.toBeInTheDocument()
+})
+
+it('sums usage per tag and distinguishes zero usage from incomplete log data', async () => {
+  localStorage.setItem('enable-tag-mode', 'true')
+  localStorage.setItem('channels:view-mode', 'table')
+  await renderChannelsPage(
+    () => Promise.resolve(),
+    [
+      { ...channel('a'), id: 1, tag: 'active' },
+      { ...channel('b'), id: 2, tag: 'active', today_used_quota: 375000 },
+      { ...channel('c'), id: 3, tag: 'idle', today_used_quota: 0 },
+      { ...channel('d'), id: 4, tag: 'partial', today_used_quota: undefined },
+      { ...channel('e'), id: 5, tag: 'partial' },
+    ]
+  )
+  expect(await screen.findByRole('row', { name: /active/ })).toHaveTextContent(
+    '$2'
+  )
+  expect(screen.getByRole('row', { name: /idle/ })).toHaveTextContent('$0')
+  expect(screen.getByRole('row', { name: /partial/ })).toHaveTextContent('—')
+})
+
+it('updates large daily amounts when switching languages and falls back for invalid locales', async () => {
+  const quota = 6_172_839_000_000
+  await renderChannelsPage(
+    () => Promise.resolve(),
+    [{ ...channel('prod'), today_used_quota: quota }]
+  )
+  expect(await screen.findByText('12.3M')).toBeVisible()
+  const fallback = formatQuotaWithCurrency(quota, {
+    compact: true,
+    showSymbol: false,
+  })
+  for (const [language, expected] of [
+    ['zhCN', '1234.6万'],
+    ['zhTW', '1234.6萬'],
+    ['ja', '1234.6万'],
+    ['fr', '12,3 M'],
+    ['ru', '12,3 млн'],
+    ['vi', '12,3 Tr'],
+    ['not a language', fallback],
+  ]) {
+    await act(async () => {
+      await i18n.changeLanguage(language)
+    })
+    expect(screen.getByText(expected)).toBeVisible()
+  }
+})
+
+it('refreshes the unfiltered list at local midnight with the new day start', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 59))
+  const get = await renderChannelsPage(
+    () => Promise.resolve(),
+    [channel('prod')],
+    '/channels/'
+  )
+  expect(get).toHaveBeenCalledWith('/api/channel', {
+    params: expect.objectContaining({
+      today_start: new Date(2026, 11, 31).getTime() / 1000,
+    }),
+  })
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(get).toHaveBeenCalledWith('/api/channel', {
+    params: expect.objectContaining({
+      today_start: new Date(2027, 0, 1).getTime() / 1000,
+    }),
+  })
+})
 
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()
   const get = await renderChannelsPage(() => gate)
+  expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
   const searchCalls = () =>
     get.mock.calls.filter(([url]) => url === '/api/channel/search')
   const refresh = screen.getByRole('button', { name: 'Refresh' })

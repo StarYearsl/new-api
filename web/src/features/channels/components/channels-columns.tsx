@@ -344,6 +344,66 @@ function TagWeightCell({ channel }: { channel: TagRow }) {
 const MAX_INLINE_BALANCE_CHARS = 8
 const SENSITIVE_MASK = '••••'
 
+function withTokenSuffix(value: string): string {
+  return getCurrencyLabel() === 'Tokens' && value !== '-'
+    ? `${value} Tokens`
+    : value
+}
+
+function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
+  const { t, i18n } = useTranslation()
+  const { sensitiveVisible } = useChannels()
+  const layout = useContext(ChannelRowActionsLayoutContext)
+  const showSymbol = layout !== 'card'
+  const label = props.today ? t('Used today') : t('Used:')
+  const showLabel = !props.today && isTagAggregateRow(props.channel)
+  const quota = props.today
+    ? props.channel.today_used_quota
+    : props.channel.used_quota
+  let full = SENSITIVE_MASK
+  let display = SENSITIVE_MASK
+  if (sensitiveVisible) {
+    if (quota == null) return <span className='text-muted-foreground'>—</span>
+    full = withTokenSuffix(
+      formatQuotaWithCurrency(quota, {
+        digitsLarge: 2,
+        digitsSmall: 4,
+        abbreviate: true,
+        showSymbol,
+      })
+    )
+    display = full
+    if (full.length > MAX_INLINE_BALANCE_CHARS) {
+      display = withTokenSuffix(
+        formatQuotaWithCurrency(quota, {
+          compact: true,
+          locale: toIntlLocale(i18n.resolvedLanguage || i18n.language),
+          showSymbol,
+        })
+      )
+    }
+  }
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <StatusBadge
+              label={showLabel ? `${label} ${display}` : display}
+              variant={props.today ? 'info' : 'neutral'}
+              copyable={false}
+              className={
+                showLabel || props.today ? '-ml-1.5 cursor-help' : 'cursor-help'
+              }
+            />
+          }
+        />
+        <TooltipContent>{`${label} ${full}`}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 /**
  * Balance cell component with click to update
  */
@@ -354,7 +414,6 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
   const balance = channel.balance || 0
-  const usedQuota = channel.used_quota || 0
   const balanceQueryable = useChannelBalanceQueryable(channel)
   const detail = channel.balance_detail
   const usedPercent = getChannelBalanceUsedPercent(detail?.windows)
@@ -369,10 +428,8 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const [codexUsageOpen, setCodexUsageOpen] = useState(false)
   const [codexUsageResponse, setCodexUsageResponse] =
     useState<CodexUsageDialogData | null>(null)
-  const currencyLabel = getCurrencyLabel()
-  const tokenSuffix = currencyLabel === 'Tokens' ? ' Tokens' : ''
-  const withSuffix = (value: string) =>
-    tokenSuffix && value !== '-' ? `${value}${tokenSuffix}` : value
+
+  if (isTagRow) return <ChannelUsageBadge channel={channel} />
 
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const balanceFormatOptions = {
@@ -382,30 +439,12 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     showSymbol: layout !== 'card',
   } as const
   // Precise values are kept for the tooltip; long values are shown compactly inline.
-  const usedFull = withSuffix(
-    formatQuotaWithCurrency(usedQuota, {
-      digitsLarge: 2,
-      digitsSmall: 4,
-      abbreviate: true,
-      showSymbol: layout !== 'card',
-    })
-  )
-  const usedDisplay =
-    usedFull.length > MAX_INLINE_BALANCE_CHARS
-      ? withSuffix(
-          formatQuotaWithCurrency(usedQuota, {
-            compact: true,
-            locale,
-            showSymbol: layout !== 'card',
-          })
-        )
-      : usedFull
-  let remainingFull = withSuffix(
+  let remainingFull = withTokenSuffix(
     formatCurrencyFromUSD(balance, balanceFormatOptions)
   )
   let remainingDisplay =
     remainingFull.length > MAX_INLINE_BALANCE_CHARS
-      ? withSuffix(
+      ? withTokenSuffix(
           formatCurrencyFromUSD(balance, {
             compact: true,
             locale,
@@ -435,39 +474,8 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           })
         : remainingFull
   }
-  const usedLabel = `${t('Used:')} ${usedFull}`
   const remainingLabel = `${t('Remaining:')} ${remainingFull}`
-  const maskedUsedLabel = `${t('Used:')} ${SENSITIVE_MASK}`
   const maskedRemainingLabel = `${t('Remaining:')} ${SENSITIVE_MASK}`
-
-  // Tag row: only show cumulative used quota
-  if (isTagRow) {
-    return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <StatusBadge
-                label={
-                  sensitiveVisible
-                    ? `${t('Used:')} ${usedDisplay}`
-                    : maskedUsedLabel
-                }
-                variant='neutral'
-                size='sm'
-                copyable={false}
-                showDot={false}
-                className='-ml-1.5 cursor-help'
-              />
-            }
-          />
-          <TooltipContent>
-            <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    )
-  }
 
   // Regular channel row: show used and remaining with click to update
   const variant = getBalanceVariant(balance)
@@ -576,23 +584,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   return (
     <TooltipProvider>
       <div className='-ml-1.5 flex items-center gap-1'>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <StatusBadge
-                label={sensitiveVisible ? usedDisplay : SENSITIVE_MASK}
-                variant='neutral'
-                size='sm'
-                copyable={false}
-                showDot={false}
-                className='cursor-help'
-              />
-            }
-          />
-          <TooltipContent>
-            <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
-          </TooltipContent>
-        </Tooltip>
+        <ChannelUsageBadge channel={channel} />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -1220,6 +1212,14 @@ export function useChannelsColumns(
         meta: { mobileHidden: true },
         cell: ({ row }) => <WeightCell channel={row.original} />,
         size: 90,
+        enableSorting: false,
+      },
+
+      {
+        accessorKey: 'today_used_quota',
+        header: t('Used today'),
+        cell: ({ row }) => <ChannelUsageBadge channel={row.original} today />,
+        size: 120,
         enableSorting: false,
       },
 

@@ -154,12 +154,63 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, true, all[3]["success"])
 
 			t.Run("usage statistics", verifyLogStatsUserScope)
+			t.Run("channel daily usage", verifyChannelDailyUsage)
 
 			t.Run("database outage", func(t *testing.T) {
 				verifyDatabaseOutageResponses(t, query)
 			})
 		})
 	}
+}
+
+func verifyChannelDailyUsage(t *testing.T) {
+	previous := common.LogConsumeEnabled
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() { common.LogConsumeEnabled = previous })
+	channels := []model.Channel{
+		{Id: 11, Name: "daily-a", UsedQuota: 500, Key: "omitted"},
+		{Id: 12, Name: "daily-b"},
+		{Id: 13, Name: "daily-idle"},
+	}
+	require.NoError(t, model.DB.Create(&channels).Error)
+	start := time.Now().Add(-2 * time.Hour).Unix()
+	logs := []model.Log{
+		{ChannelId: 11, Type: model.LogTypeConsume, CreatedAt: start - 1, Quota: 100},
+		{ChannelId: 11, Type: model.LogTypeConsume, CreatedAt: start, Quota: 10},
+		{ChannelId: 11, Type: model.LogTypeConsume, CreatedAt: start + 1, Quota: 7},
+		{ChannelId: 11, Type: model.LogTypeError, CreatedAt: start + 2, Quota: 45},
+		{ChannelId: 11, Type: model.LogTypeRefund, CreatedAt: start + 3, Quota: 5},
+		{ChannelId: 12, Type: model.LogTypeConsume, CreatedAt: start, Quota: 30},
+		{ChannelId: 13, Type: model.LogTypeConsume, CreatedAt: start + 86400, Quota: 40},
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+	query := fmt.Sprintf("today_start=%d&id_sort=true&page_size=3", start)
+	list := callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, query)[0]
+	require.Equal(t, true, list["success"])
+	items := list["data"].(map[string]any)["items"].([]any)
+	require.Len(t, items, 3)
+	assert.Equal(t, 0.0, items[0].(map[string]any)["today_used_quota"])
+	assert.Equal(t, 30.0, items[1].(map[string]any)["today_used_quota"])
+	item := items[2].(map[string]any)
+	assert.Equal(t, 17.0, item["today_used_quota"])
+	assert.Equal(t, 500.0, item["used_quota"])
+	assert.Empty(t, item["key"])
+	search := callLogHandler(t, SearchChannels, 3, common.RoleAdminUser, query+"&keyword=daily-a")[0]
+	require.Equal(t, true, search["success"])
+	matches := search["data"].(map[string]any)["items"].([]any)
+	require.Len(t, matches, 1)
+	assert.Equal(t, 17.0, matches[0].(map[string]any)["today_used_quota"])
+
+	for _, invalid := range []string{"", "today_start=1", fmt.Sprintf("today_start=%d", start+86400)} {
+		list = callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, invalid)[0]
+		require.Equal(t, true, list["success"])
+		assert.NotContains(t, list["data"].(map[string]any)["items"].([]any)[0], "today_used_quota")
+	}
+
+	common.LogConsumeEnabled = false
+	list = callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, query)[0]
+	require.Equal(t, true, list["success"])
+	assert.NotContains(t, list["data"].(map[string]any)["items"].([]any)[0], "today_used_quota")
 }
 
 func verifyLogStatsUserScope(t *testing.T) {
@@ -219,6 +270,10 @@ func verifyDatabaseOutageResponses(t *testing.T, query string) {
 		assert.Equal(t, want, callLogHandler(t, GetDashboardPerfMetricsSummary, 3, common.RoleAdminUser, query)[0])
 	}
 	model.DB, model.LOG_DB = mainDB, unavailable
+	start := time.Now().Add(-time.Hour).Unix()
+	channels := callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, fmt.Sprintf("today_start=%d", start))[0]
+	require.Equal(t, true, channels["success"])
+	assert.NotContains(t, channels["data"].(map[string]any)["items"].([]any)[0], "today_used_quota")
 	assert.Equal(t, want, callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query)[0])
 	invalid := callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, "model_name=%25%25")[0]
 	assert.Equal(t, "The search pattern cannot contain consecutive % wildcards", invalid["message_key"])

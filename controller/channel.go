@@ -89,6 +89,41 @@ func channelIDsFromChannels(channels []*model.Channel) []int {
 	return ids
 }
 
+type channelListItem struct {
+	*model.Channel
+	TodayUsedQuota *int64 `json:"today_used_quota,omitempty"`
+}
+
+func channelListItems(c *gin.Context, channels []*model.Channel) []channelListItem {
+	items := make([]channelListItem, len(channels))
+	for i, channel := range channels {
+		clearChannelInfo(channel)
+		items[i].Channel = channel
+	}
+	if len(items) == 0 || !common.LogConsumeEnabled {
+		return items
+	}
+	// The console supplies local midnight, just like the usage log filters.
+	// Allow for a daylight saving transition, but never scan arbitrary history.
+	start, err := strconv.ParseInt(c.Query("today_start"), 10, 64)
+	now := time.Now()
+	if err != nil || start < now.Add(-25*time.Hour).Unix() || start > now.Unix() {
+		return items
+	}
+	// A slow or unavailable log database must not block channel management.
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	quotas, err := model.SumChannelUsedQuota(ctx, channelIDsFromChannels(channels), start, now.Unix())
+	if err != nil {
+		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
+		return items
+	}
+	for i, channel := range channels {
+		items[i].TodayUsedQuota = new(quotas[channel.Id])
+	}
+	return items
+}
+
 func closeActiveChannelWebSockets(channelIDs []int) {
 	service.CloseActiveWebSocketsForChannels(channelIDs, service.ChannelDisabledCloseReason)
 }
@@ -289,10 +324,6 @@ func GetAllChannels(c *gin.Context) {
 		}
 	}
 
-	for _, datum := range channelData {
-		clearChannelInfo(datum)
-	}
-
 	countQuery := buildChannelListQuery(groupFilter, statusFilter, -1)
 	var results []struct {
 		Type  int64
@@ -308,7 +339,7 @@ func GetAllChannels(c *gin.Context) {
 		typeCounts[r.Type] = r.Count
 	}
 	common.ApiSuccess(c, gin.H{
-		"items":       channelData,
+		"items":       channelListItems(c, channelData),
 		"total":       total,
 		"page":        pageInfo.GetPage(),
 		"page_size":   pageInfo.GetPageSize(),
@@ -484,15 +515,11 @@ func SearchChannels(c *gin.Context) {
 
 	pagedData := channelData[startIdx:endIdx]
 
-	for _, datum := range pagedData {
-		clearChannelInfo(datum)
-	}
-
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"items":       pagedData,
+			"items":       channelListItems(c, pagedData),
 			"total":       total,
 			"type_counts": typeCounts,
 		},
