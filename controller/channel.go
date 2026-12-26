@@ -527,6 +527,53 @@ func SearchChannels(c *gin.Context) {
 	return
 }
 
+func GetChannelUsageHistory(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorT(c, "Invalid channel ID")
+		return
+	}
+	// Include the midnight after the last requested local day.
+	parts := strings.SplitN(c.Query("boundaries"), ",", 33)
+	if len(parts) < 2 || len(parts) > 32 {
+		common.ApiErrorT(c, "Invalid date range")
+		return
+	}
+	now := time.Now().Unix()
+	boundaries := make([]int64, len(parts))
+	for i, part := range parts {
+		ts, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || ts < 0 || (i < len(parts)-1 && ts > now) {
+			common.ApiErrorT(c, "Invalid date range")
+			return
+		}
+		if i > 0 {
+			duration := ts - boundaries[i-1]
+			// A DST shift can lengthen one day, not every day in a month.
+			shift := ts - boundaries[0] - int64(i)*86400
+			if duration < 23*3600 || duration > 25*3600 || shift < -3600 || shift > 3600 {
+				common.ApiErrorT(c, "Invalid date range")
+				return
+			}
+		}
+		boundaries[i] = ts
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	if err := model.DB.WithContext(ctx).Select("id").First(&model.Channel{}, id).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	last := len(boundaries) - 1
+	boundaries[last] = min(boundaries[last], now+1)
+	rows, err := model.ChannelUsageHistory(ctx, id, boundaries)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
+
 func GetChannel(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {

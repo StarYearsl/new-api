@@ -58,7 +58,7 @@ import {
   createServerError,
   translateServerText,
 } from '@/lib/server-error-message'
-import { truncateText } from '@/lib/utils'
+import { cn, truncateText } from '@/lib/utils'
 
 import { getCodexUsage, updateChannelBalance } from '../api'
 import {
@@ -352,7 +352,7 @@ function withTokenSuffix(value: string): string {
 
 function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
   const { t, i18n } = useTranslation()
-  const { sensitiveVisible } = useChannels()
+  const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const layout = useContext(ChannelRowActionsLayoutContext)
   const showSymbol = layout !== 'card'
   const label = props.today ? t('Used today') : t('Used:')
@@ -362,9 +362,10 @@ function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
     : props.channel.used_quota
   let full = SENSITIVE_MASK
   let display = SENSITIVE_MASK
-  if (sensitiveVisible) {
-    if (quota == null) return <span className='text-muted-foreground'>—</span>
-    full = withTokenSuffix(
+  if (sensitiveVisible && quota == null) {
+    full = display = '—'
+  } else if (sensitiveVisible) {
+    display = withTokenSuffix(
       formatQuotaWithCurrency(quota, {
         digitsLarge: 2,
         digitsSmall: 4,
@@ -372,8 +373,12 @@ function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
         showSymbol,
       })
     )
-    display = full
-    if (full.length > MAX_INLINE_BALANCE_CHARS) {
+    full = props.today
+      ? withTokenSuffix(
+          formatQuotaWithCurrency(quota, { abbreviate: false, showSymbol })
+        )
+      : display
+    if (display.length > MAX_INLINE_BALANCE_CHARS) {
       display = withTokenSuffix(
         formatQuotaWithCurrency(quota, {
           compact: true,
@@ -383,19 +388,46 @@ function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
       )
     }
   }
+  const interactive =
+    props.today && sensitiveVisible && !isTagAggregateRow(props.channel)
+  const badge =
+    display === '—' ? (
+      <span className='text-muted-foreground'>—</span>
+    ) : (
+      <StatusBadge
+        label={showLabel ? `${label} ${display}` : display}
+        variant={props.today ? 'info' : 'neutral'}
+        copyable={false}
+        className={cn(
+          (showLabel || props.today) && '-ml-1.5',
+          !interactive && 'cursor-help'
+        )}
+      />
+    )
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger
           render={
-            <StatusBadge
-              label={showLabel ? `${label} ${display}` : display}
-              variant={props.today ? 'info' : 'neutral'}
-              copyable={false}
-              className={
-                showLabel || props.today ? '-ml-1.5 cursor-help' : 'cursor-help'
-              }
-            />
+            interactive ? (
+              <Button
+                variant='ghost'
+                size='xs'
+                className='cursor-pointer px-0'
+                aria-label={`${t('Usage history')} · ${props.channel.name} · ${label} ${full}`}
+                aria-haspopup='dialog'
+                onKeyDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setCurrentRow(props.channel)
+                  setOpen('usage-history')
+                }}
+              >
+                {badge}
+              </Button>
+            ) : (
+              badge
+            )
           }
         />
         <TooltipContent>{`${label} ${full}`}</TooltipContent>

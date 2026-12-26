@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -719,6 +720,33 @@ func SumChannelUsedQuota(ctx context.Context, channelIDs []int, start, end int64
 		quotas[row.ChannelID] = row.UsedQuota
 	}
 	return quotas, nil
+}
+
+type ChannelUsageDay struct {
+	DayIndex  int   `json:"day_index"`
+	UsedQuota int64 `json:"used_quota"`
+}
+
+// ChannelUsageHistory returns only days with consumption records, including zero-cost ones.
+func ChannelUsageHistory(ctx context.Context, channelID int, boundaries []int64) ([]ChannelUsageDay, error) {
+	if len(boundaries) < 2 || len(boundaries) > 32 {
+		return nil, common.NewMessage("Invalid date range")
+	}
+	var bucket strings.Builder
+	bucket.WriteString("CASE")
+	args := make([]any, 0, len(boundaries)-1)
+	for i, end := range boundaries[1:] {
+		fmt.Fprintf(&bucket, " WHEN created_at < ? THEN %d", i)
+		args = append(args, end)
+	}
+	bucket.WriteString(" ELSE -1 END AS day_index, SUM(quota) AS used_quota")
+	rows := make([]ChannelUsageDay, 0, len(args))
+	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Select(bucket.String(), args...).
+		Where("channel_id = ? AND type = ?", channelID, LogTypeConsume).
+		Where("created_at >= ? AND created_at < ?", boundaries[0], boundaries[len(boundaries)-1]).
+		Group("day_index").Scan(&rows).Error
+	return rows, err
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {

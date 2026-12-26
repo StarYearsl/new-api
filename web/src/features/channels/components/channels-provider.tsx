@@ -44,6 +44,7 @@ type DialogType =
   | 'fetch-models'
   | 'ollama-models'
   | 'inference-status'
+  | 'usage-history'
   | 'multi-key-manage'
   | 'tag-batch-edit'
   | 'edit-tag'
@@ -132,7 +133,10 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       batchMode,
       setBatchMode,
       sensitiveVisible,
-      setSensitiveVisible,
+      setSensitiveVisible: (visible) => {
+        setSensitiveVisible(visible)
+        if (!visible && open === 'usage-history') setOpen(null)
+      },
       priorityActionContainer,
       setPriorityActionContainer,
       upstream,

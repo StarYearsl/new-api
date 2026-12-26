@@ -155,6 +155,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 
 			t.Run("usage statistics", verifyLogStatsUserScope)
 			t.Run("channel daily usage", verifyChannelDailyUsage)
+			t.Run("channel usage history", verifyChannelUsageHistory)
 
 			t.Run("database outage", func(t *testing.T) {
 				verifyDatabaseOutageResponses(t, query)
@@ -211,6 +212,56 @@ func verifyChannelDailyUsage(t *testing.T) {
 	list = callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, query)[0]
 	require.Equal(t, true, list["success"])
 	assert.NotContains(t, list["data"].(map[string]any)["items"].([]any)[0], "today_used_quota")
+}
+
+func channelHistoryResponse(t *testing.T, id string, boundaries string) map[string]any {
+	t.Helper()
+	return callLogHandler(t, func(c *gin.Context) {
+		c.AddParam("id", id)
+		GetChannelUsageHistory(c)
+	}, 3, common.RoleAdminUser, "boundaries="+boundaries)[0]
+}
+
+func verifyChannelUsageHistory(t *testing.T) {
+	previous := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previous })
+	require.NoError(t, model.DB.Create(&model.Channel{Id: 21, Name: "history"}).Error)
+	const start = 1710046800 // 2024-03-10 midnight in New York
+	const midnight = start + 23*3600
+	const end = midnight + 2*86400
+	now := time.Now().Unix()
+	logs := []model.Log{
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: start - 1, Quota: 1},
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: start, Quota: 3},
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: midnight - 1, Quota: 7},
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: midnight, Quota: 0},
+		{ChannelId: 21, Type: model.LogTypeRefund, CreatedAt: midnight + 1, Quota: 5},
+		{ChannelId: 22, Type: model.LogTypeConsume, CreatedAt: midnight + 1, Quota: 8},
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: end, Quota: 9},
+		{ChannelId: 21, Type: model.LogTypeConsume, CreatedAt: now + 3600, Quota: 20},
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+	query := fmt.Sprintf("%d,%d,%d,%d", start, midnight, midnight+86400, end)
+	result := channelHistoryResponse(t, "21", query)
+	require.Equal(t, true, result["success"], result)
+	assert.ElementsMatch(t, []any{
+		map[string]any{"day_index": 0.0, "used_quota": 10.0},
+		map[string]any{"day_index": 1.0, "used_quota": 0.0},
+	}, result["data"])
+	assert.Equal(t, []any{}, channelHistoryResponse(t, "21", fmt.Sprintf("%d,%d", now-3600, now+86400))["data"])
+	for _, id := range []string{"0", "bad", "22"} {
+		assert.Equal(t, false, channelHistoryResponse(t, id, query)["success"])
+	}
+	var month []string
+	for day := range 32 {
+		month = append(month, fmt.Sprint(start+day*86400))
+	}
+	assert.Equal(t, true, channelHistoryResponse(t, "21", strings.Join(month, ","))["success"])
+	for _, invalid := range []string{"", "0,x", "0,0", "86400,0", "0,3600", "0,100000", "0,90000,180000", "-1,86399",
+		fmt.Sprintf("%d,%d", now+3600, now+90000), strings.Join(month, ",") + fmt.Sprintf(",%d", start+32*86400)} {
+		assert.Equal(t, false, channelHistoryResponse(t, "21", invalid)["success"], invalid)
+	}
 }
 
 func verifyLogStatsUserScope(t *testing.T) {
@@ -270,6 +321,7 @@ func verifyDatabaseOutageResponses(t *testing.T, query string) {
 		assert.Equal(t, want, callLogHandler(t, GetDashboardPerfMetricsSummary, 3, common.RoleAdminUser, query)[0])
 	}
 	model.DB, model.LOG_DB = mainDB, unavailable
+	assert.Equal(t, want, channelHistoryResponse(t, "9", "0,86400"))
 	start := time.Now().Add(-time.Hour).Unix()
 	channels := callLogHandler(t, GetAllChannels, 3, common.RoleAdminUser, fmt.Sprintf("today_start=%d", start))[0]
 	require.Equal(t, true, channels["success"])

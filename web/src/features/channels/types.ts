@@ -106,6 +106,11 @@ export const channelSchema = z.object({
 
 export type Channel = z.infer<typeof channelSchema>
 
+export type ChannelUsageDay = {
+  day_index: number
+  used_quota: number
+}
+
 // ============================================================================
 // Channel Settings Types
 // ============================================================================

@@ -40,6 +40,7 @@ import type {
   ChannelBalanceResponse,
   ChannelOpsResponse,
   ChannelTestResponse,
+  ChannelUsageDay,
   CopyChannelParams,
   CopyChannelResponse,
   FetchModelsResponse,
@@ -75,6 +76,22 @@ export async function reorderChannelPriority(
   const response = await api.post<{ success: boolean; data: PriorityOrder }>(
     '/api/channel/priority/reorder',
     move
+  )
+  return requireServerSuccess(response.data).data
+}
+
+export async function getChannelUsageHistory(
+  channelId: number,
+  boundaries: number[],
+  signal: AbortSignal
+): Promise<ChannelUsageDay[]> {
+  const response = await api.get<{ success: boolean; data: ChannelUsageDay[] }>(
+    `/api/channel/${channelId}/usage-history`,
+    {
+      params: { boundaries: boundaries.join(',') },
+      signal,
+      disableDuplicate: true,
+    }
   )
   return requireServerSuccess(response.data).data
 }

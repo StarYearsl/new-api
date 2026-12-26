@@ -41,6 +41,7 @@ import { api } from '@/lib/api'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 
 import type { Channel } from '../../types'
+import { ChannelsDialogs } from '../channels-dialogs'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
 
@@ -99,9 +100,14 @@ afterEach(async () => {
 async function renderChannelsPage(
   searchGate: () => Promise<void>,
   items: Channel[] = [channel('prod')],
-  initialEntry = '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o'
+  initialEntry = '/channels/?filter=prod&group=%5B%22vip%22%5D&status=%5B%22enabled%22%5D&model=gpt-4o',
+  history?: (url: string, boundaries: string) => Promise<unknown>
 ) {
-  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    if (history && url.endsWith('/usage-history')) {
+      const params = config?.params as { boundaries: string }
+      return { data: await history(url, params.boundaries) }
+    }
     if (url === '/api/channel/search' || url === '/api/channel') {
       await searchGate()
       return {
@@ -125,6 +131,7 @@ async function renderChannelsPage(
     component: () => (
       <ChannelsProvider>
         <ChannelsTable />
+        {history && <ChannelsDialogs />}
       </ChannelsProvider>
     ),
   })
@@ -166,6 +173,7 @@ it('shows daily usage alongside the cumulative balance in cards and tables and m
   expect(table.queryByText('$1.25')).not.toBeInTheDocument()
   expect(table.queryByText('$9')).not.toBeInTheDocument()
   expect(table.queryByTitle('$1.25')).not.toBeInTheDocument()
+  expect(table.queryByRole('button', { name: /Usage history/ })).toBeNull()
 })
 
 it('sums usage per tag and distinguishes zero usage from incomplete log data', async () => {
@@ -186,6 +194,134 @@ it('sums usage per tag and distinguishes zero usage from incomplete log data', a
   )
   expect(screen.getByRole('row', { name: /idle/ })).toHaveTextContent('$0')
   expect(screen.getByRole('row', { name: /partial/ })).toHaveTextContent('—')
+  expect(screen.queryByRole('button', { name: /Usage history/ })).toBeNull()
+})
+
+it('opens a zero-cost card by keyboard and shows local days, zero and gaps separately', async () => {
+  vi.setSystemTime(new Date(2026, 2, 10, 15))
+  const user = userEvent.setup()
+  const history = vi.fn(async () => ({
+    success: true,
+    data: [
+      { day_index: 5, used_quota: 500000 },
+      { day_index: 6, used_quota: 0 },
+      { day_index: 1, used_quota: 625000 },
+    ],
+  }))
+  await renderChannelsPage(
+    async () => {},
+    [{ ...channel('prod'), today_used_quota: 0 }],
+    undefined,
+    history
+  )
+  const trigger = await screen.findByRole('button', {
+    name: /Usage history.*prod.*0/,
+  })
+  expect(history).not.toHaveBeenCalled()
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Usage history' })
+  )
+  expect(dialog.getByText('prod · ID 3')).toBeVisible()
+  expect(await dialog.findByText('$2.25')).toBeVisible()
+  expect(
+    dialog.getAllByRole('definition').map((node) => node.textContent)
+  ).toEqual([
+    '$2.25',
+    '$0',
+    '$1',
+    'No usage records',
+    'No usage records',
+    'No usage records',
+    '$1.25',
+    'No usage records',
+  ])
+  expect(history).toHaveBeenCalledWith(
+    '/api/channel/3/usage-history',
+    [4, 5, 6, 7, 8, 9, 10, 11]
+      .map((day) => new Date(2026, 2, day).getTime() / 1000)
+      .join(',')
+  )
+  await user.click(dialog.getByRole('button', { name: 'Last 30 days' }))
+  expect(await dialog.findByText('2026-02-09')).toBeVisible()
+  expect(dialog.getAllByRole('definition')).toHaveLength(31)
+  await user.click(dialog.getByRole('button', { name: 'Custom' }))
+  expect(dialog.queryByText('Total')).toBeNull()
+  expect(history).toHaveBeenCalledTimes(2)
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(await dialog.findByText('Total')).toBeVisible()
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('rejects reversed and overlong custom dates and queries an inclusive month only on Apply', async () => {
+  vi.setSystemTime(new Date(2026, 2, 31, 15))
+  const user = userEvent.setup()
+  const history = vi.fn(async () => ({ success: true, data: [] }))
+  await renderChannelsPage(async () => {}, undefined, undefined, history)
+  await user.click(await screen.findByRole('button', { name: /Usage history/ }))
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Usage history' })
+  )
+  await user.click(dialog.getByRole('button', { name: 'Custom' }))
+  const apply = dialog.getByRole('button', { name: 'Apply' })
+  await user.click(dialog.getByRole('button', { name: /End Time/ }))
+  await user.click(within(await screen.findByRole('grid')).getByText('20'))
+  expect(screen.queryByRole('grid')).toBeNull()
+  await user.click(apply)
+  expect(dialog.getByRole('alert')).toHaveTextContent('Invalid date range')
+  await user.click(dialog.getByRole('button', { name: 'Last 7 days' }))
+  await user.click(dialog.getByRole('button', { name: 'Custom' }))
+  await user.click(dialog.getByRole('button', { name: /Start Time/ }))
+  await user.click(
+    await screen.findByRole('button', { name: /previous month/i })
+  )
+  await user.click(within(screen.getByRole('grid')).getByText('28'))
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(dialog.getByRole('alert')).toHaveTextContent('Select up to 31 days')
+  await user.click(dialog.getByRole('button', { name: /Start Time/ }))
+  await user.click(within(await screen.findByRole('grid')).getAllByText('1')[0])
+  expect(history).toHaveBeenCalledTimes(2)
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(await dialog.findAllByRole('definition')).toHaveLength(32)
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('opens unavailable table amounts, retries failures and clears previous channel results', async () => {
+  localStorage.setItem('channels:view-mode', 'table')
+  const user = userEvent.setup()
+  const history = vi
+    .fn()
+    .mockResolvedValueOnce({ success: false, message: 'offline' })
+    .mockResolvedValueOnce({
+      success: true,
+      data: [{ day_index: 0, used_quota: 5000000 }],
+    })
+    .mockResolvedValueOnce({ success: true, data: [] })
+  await renderChannelsPage(
+    async () => {},
+    [
+      { ...channel('prod'), today_used_quota: undefined },
+      { ...channel('second'), id: 4 },
+    ],
+    undefined,
+    history
+  )
+  await user.click(
+    await screen.findByRole('button', { name: /Usage history.*prod.*—/ })
+  )
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findAllByText('$10')).toHaveLength(2)
+  await user.keyboard('{Escape}')
+  await user.click(
+    await screen.findByRole('button', { name: /Usage history.*second/ })
+  )
+  expect(await screen.findAllByText('No usage records')).toHaveLength(8)
+  expect(screen.queryByText('$10')).toBeNull()
+  expect(history).toHaveBeenLastCalledWith(
+    '/api/channel/4/usage-history',
+    expect.any(String)
+  )
 })
 
 it('updates large daily amounts when switching languages and falls back for invalid locales', async () => {
