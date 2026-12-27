@@ -156,6 +156,9 @@ it('shows daily usage alongside the cumulative balance in cards and tables and m
   const label = await screen.findByText('Used today')
   expect(label.closest('dl')).toHaveClass('flex-wrap')
   expect(screen.getByText('1.25')).toBeVisible()
+  const cardHistory = screen.getByRole('button', { name: /Usage history/ })
+  expect(cardHistory).toHaveClass('max-w-full')
+  expect(cardHistory).not.toHaveClass('-ml-1.5')
   expect(screen.getByText('9')).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/channel/search', {
     params: expect.objectContaining({
@@ -168,6 +171,10 @@ it('shows daily usage alongside the cumulative balance in cards and tables and m
   expect(table.getByText('Used today')).toBeVisible()
   expect(table.getByText('Used / Remaining')).toBeVisible()
   expect(table.getByText('$1.25')).toBeVisible()
+  const history = table.getByRole('button', { name: /Usage history/ })
+  expect(history).toHaveClass('max-w-full', '-ml-1.5')
+  expect(within(history).getByTitle('$1.25')).not.toHaveClass('-ml-1.5')
+  expect(within(history).getByText('$1.25')).toHaveClass('truncate')
   expect(table.getByText('$9')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   expect(table.queryByText('$1.25')).not.toBeInTheDocument()

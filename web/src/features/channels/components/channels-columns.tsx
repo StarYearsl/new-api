@@ -399,7 +399,7 @@ function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
         variant={props.today ? 'info' : 'neutral'}
         copyable={false}
         className={cn(
-          (showLabel || props.today) && '-ml-1.5',
+          !interactive && (showLabel || props.today) && '-ml-1.5',
           !interactive && 'cursor-help'
         )}
       />
@@ -413,7 +413,10 @@ function ChannelUsageBadge(props: { channel: Channel; today?: boolean }) {
               <Button
                 variant='ghost'
                 size='xs'
-                className='cursor-pointer px-0'
+                className={cn(
+                  'max-w-full cursor-pointer px-0',
+                  layout !== 'card' && '-ml-1.5'
+                )}
                 aria-label={`${t('Usage history')} · ${props.channel.name} · ${label} ${full}`}
                 aria-haspopup='dialog'
                 onKeyDown={(event) => event.stopPropagation()}
